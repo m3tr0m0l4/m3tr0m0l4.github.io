@@ -2,8 +2,8 @@
   {
     "label": "Scramjet proxy",
     "href": "https://scramjet-app-1dvz.onrender.com",
-    "note": "main proxy, hosted with Render, currently down",
-    "online": false
+    "note": "main proxy, hosted with Render",
+    "online": true
   },
   {
     "label": "Scramjet Mirror 1 (Koyeb)",
