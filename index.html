@@ -117,6 +117,9 @@
     .faq-item { margin: 10px 0; }
     .faq-item div { font-size: 13px; }
 
+    #portsList .port-item { margin: 2px 0; line-height: 1.2; }
+    #portsList .port-item a { display: inline; }
+
     .proxy-link-item { margin: 6px 0; }
     .proxy-link-note { font-size: 12px; opacity: 0.8; }
     .proxy-quick-description { color: inherit; font-size: inherit; opacity: 1; }
@@ -622,7 +625,15 @@
             switchTab('proxy');
           };
         }
-        list.appendChild(a);
+        var wrap = document.createElement('div');
+        wrap.className = 'port-item';
+        wrap.appendChild(a);
+        if (port.description) {
+          var description = document.createElement('span');
+          description.textContent = ' — ' + port.description;
+          wrap.appendChild(description);
+        }
+        list.appendChild(wrap);
       });
     })
     .catch(function () {
