@@ -630,8 +630,9 @@
         wrap.className = 'port-item';
         wrap.appendChild(a);
         if (port.description) {
-          var description = document.createElement('span');
-          description.textContent = ' — ' + port.description;
+          var description = document.createElement('div');
+          description.className = 'proxy-link-note';
+          description.textContent = port.description;
           wrap.appendChild(description);
         }
         list.appendChild(wrap);
