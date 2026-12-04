@@ -629,6 +629,16 @@
         var wrap = document.createElement('div');
         wrap.className = 'port-item';
         wrap.appendChild(a);
+        var status = document.createElement('span');
+        var statusClasses = {
+          'operational': 'status-online',
+          'unstable': 'status-unstable',
+          'not working': 'status-offline'
+        };
+        var portStatus = port.status || 'unknown';
+        status.className = statusClasses[portStatus] || '';
+        status.textContent = ' (' + portStatus + ')';
+        wrap.appendChild(status);
         if (port.description) {
           var description = document.createElement('div');
           description.className = 'proxy-link-note';
