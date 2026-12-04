@@ -3,12 +3,12 @@
     "title": "wasm.rip",
     "href": "https://wasm.rip",
     "description": "collection of web ports",
-    "status": "unknown"
+    "status": "not working"
   },
   {
     "title": "geometry dash",
     "href": "https://theblehlollipop.itch.io/geometry-dash-webport",
     "description": "",
-    "status": "unknown"
+    "status": "operational"
   }
 ]
