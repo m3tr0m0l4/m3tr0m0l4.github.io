@@ -585,7 +585,17 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
     if (releaseGameSlot) { releaseGameSlot(); releaseGameSlot = null; }
     window.rxcAudioLevel = null;
   });
-  const requestSave = urgent => { if (!engineExited && M && M._rxc_gd_request_save) M._rxc_gd_request_save(urgent ? 1 : 0); };
+  // Coalesce input-triggered saves; explicit saves and backgrounding still flush immediately.
+  let pendingSave = 0;
+  const requestSave = urgent => {
+    if (urgent && pendingSave) { clearTimeout(pendingSave); pendingSave = 0; }
+    if (engineExited || !M?._rxc_gd_request_save) return;
+    if (urgent) { M._rxc_gd_request_save(1); return; }
+    if (!pendingSave) pendingSave = setTimeout(() => {
+      pendingSave = 0;
+      if (!engineExited) M?._rxc_gd_request_save?.(0);
+    }, 1000);
+  };
   addEventListener('beforeunload', e => { if (started || modWorkPending()) { requestSave(true); e.preventDefault(); e.returnValue = ''; } });
   const q = new URLSearchParams(location.search);
   // Resolve against the deployed page, including hosts serving /games/gd/.
@@ -1013,20 +1023,20 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
   document.addEventListener('pointerlockchange', () => $('hint').classList.toggle('show', started && !locked()));
 
   // ---- audio: an AudioWorklet playing the PCM the game's audio device produces (rt/win32/wasapi.c). A small jitter
-  // buffer: playback starts with 80 ms queued and increases that target after an underrun, so late delivery plays in longer pieces instead of
-  // crackling; a gap decays to silence and the stream fades back in (no clicks); a backlog over 350 ms (the game ran
-  // ahead of the device) skips to 150 ms. Every second it reports underruns ({a: stats}: frames of silence, gaps,
+  // buffer: playback starts with 35 ms queued and increases that target after an underrun, so late delivery plays in longer pieces instead of
+  // crackling; a gap decays to silence and the stream fades back in (no clicks); a backlog over 200 ms (the game ran
+  // ahead of the device) trims toward the adaptive target (at least 75 ms). Every second it reports underruns ({a: stats}: frames of silence, gaps,
   // frames dropped, queue low/high in frames) - globalThis.__rxcAudio, read by tools/mc2bench.py.
   const WORKLET = `class GD_PortOut extends AudioWorkletProcessor {
     constructor() { super(); this.q = []; this.off = 0; this.queued = 0; this.play = false; this.began = false; this.gain = 1; this.l = 0; this.r = 0; this.k = 0;
       // Latency is what waits in this queue. target is the fill playback starts at: a gap raises it, calm half-seconds
       // lower it again, and a steady surplus above it (the window's minimum fill) is dropped, so a stall while loading
       // does not delay every later sound.
-      this.target = sampleRate * 0.06; this.floor = sampleRate * 0.05; this.win = 1e9; this.calm = true; this.wk = 0;
+      this.target = sampleRate * 0.035; this.floor = sampleRate * 0.025; this.win = 1e9; this.calm = true; this.wk = 0;
       this.st = { starve: 0, gaps: 0, drop: 0, trim: 0, qmin: 1e9, qmax: 0 };
-      this.port.onmessage = e => { if (e.data && e.data.reset) { this.q = []; this.off = this.queued = 0; this.play = this.began = false; this.target = sampleRate * 0.06; this.win = 1e9; this.calm = true; this.gain = 0; this.l = this.r = 0; return; }
+      this.port.onmessage = e => { if (e.data && e.data.reset) { this.q = []; this.off = this.queued = 0; this.play = this.began = false; this.target = sampleRate * 0.035; this.win = 1e9; this.calm = true; this.gain = 0; this.l = this.r = 0; return; }
         this.q.push(e.data); this.queued += e.data.length / 2;
-        if (this.queued > sampleRate * 0.35) { while (this.q.length > 1) { const f = this.q[0].length / 2 - this.off; if (this.queued - f < Math.max(sampleRate * 0.15, this.target)) break; this.q.shift(); this.queued -= f; this.st.drop += f; this.off = 0; } this.gain = 0; } }; }
+        if (this.queued > sampleRate * 0.20) { while (this.q.length > 1) { const f = this.q[0].length / 2 - this.off; if (this.queued - f < Math.max(sampleRate * 0.075, this.target)) break; this.q.shift(); this.queued -= f; this.st.drop += f; this.off = 0; } this.gain = 0; } }; }
     process(inputs, outputs) { const out = outputs[0], L = out[0], R = out[1] || out[0], n = L.length; let i = 0;
       if (!this.play && this.queued >= this.target) { this.play = true; this.began = true; this.gain = 0; }
       if (this.play) {
@@ -1034,7 +1044,7 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
           for (let k = 0; k < take; k++) { const g = this.gain; L[i + k] = b[(this.off + k) * 2] * g; R[i + k] = b[(this.off + k) * 2 + 1] * g; if (g < 1) this.gain = Math.min(1, g + 1 / 128); }
           i += take; this.off += take; this.queued -= take; if (this.off >= frames) { this.q.shift(); this.off = 0; } }
         if (i) { this.l = L[i - 1]; this.r = R[i - 1]; }
-        if (i < n) { this.play = false; this.target = Math.min(sampleRate * 0.24, this.target + sampleRate * 0.04); this.st.gaps++; this.calm = false; }
+        if (i < n) { this.play = false; this.target = Math.min(sampleRate * 0.20, this.target + sampleRate * 0.025); this.st.gaps++; this.calm = false; }
         else if (this.queued < this.win) this.win = this.queued;
       }
       if (++this.wk >= 188) {                                     // every ~0.5 s of 128-frame quanta
