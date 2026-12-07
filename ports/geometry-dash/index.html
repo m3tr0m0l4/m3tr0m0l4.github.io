@@ -126,6 +126,8 @@ const GD_FILES = ["https://cdn.jsdelivr.net/gh/web-ports/geometry-dash@eeb12c1d2
   #site button { font: 12px/1 system-ui, sans-serif; color: #fff; background: rgba(0,0,0,.65); border: 1px solid #666; border-top: 0; padding: 4px 12px 5px; cursor: pointer; touch-action: manipulation; }
   #site-menu { position: fixed; z-index: 4; top: 24px; left: 50%; transform: translateX(-50%); width: min(440px, calc(100vw - 24px)); max-height: calc(100dvh - 32px); overflow: auto; padding: 12px 14px; background: #171717; border: 1px solid #777; color: #fff; font: 14px/1.4 system-ui, sans-serif; }
   #site-menu p { margin: 0; }
+  #gd-quality { max-width: 100%; border-radius: 0; }
+  #gd-quality-apply { border-radius: 0; }
   #site-menu button { margin: 8px 6px 0 0; padding: 6px 12px; font: inherit; cursor: pointer; touch-action: manipulation; }
   #site-menu small { display: block; margin-top: 10px; color: #bbb; }
   #site-menu[hidden], #touch-tools[hidden], #touch-arrows[hidden], #kbd-btn[hidden], #offline-remove[hidden] { display: none; }
@@ -161,6 +163,7 @@ const GD_FILES = ["https://cdn.jsdelivr.net/gh/web-ports/geometry-dash@eeb12c1d2
 <pre id="log"></pre>
 <div id="site"><button id="site-btn" aria-expanded="false" aria-controls="site-menu">&#9662; Menu</button><button id="kbd-btn" hidden aria-label="Type text">&#9000; Type</button></div>
 <div id="site-menu" hidden role="dialog" aria-label="Site menu">
+  <label for="gd-quality">render quality:</label> <select id="gd-quality"><option value="auto">auto (recommended)</option><option value="performance">performance (540p)</option><option value="balanced">balanced (720p)</option><option value="high">high (1080p)</option><option value="native">native resolution</option></select><button id="gd-quality-apply">apply &amp; restart</button><small>Lower resolution reduces graphics load. Save your progress before restarting.</small>
   <p id="offline-status" role="status">Not saved for offline play.</p>
   <button id="offline-save">Save for offline play</button><button id="offline-remove" hidden>Remove offline copy</button>
   <div id="touch-tools" hidden><button id="fullscreen-btn">Full screen</button><button id="arrows-btn" aria-pressed="false">Show left/right buttons</button></div>
@@ -450,7 +453,7 @@ async function configureGDMemorySettings() {
   // Inspect the public file manifest as well as their personal installations.
   let bundled=[];
   try {
-    const response=await fetch(new URL('manifest.json',document.baseURI),{cache:'no-cache'});
+    const response=await fetch(new URL('manifest.json',document.baseURI),{cache:'default'});
     if(response.ok){const manifest=await response.json();bundled=Object.keys(manifest.files||{});}
   } catch(error) { /* Saved installations still work if this lookup fails. */ }
   const db=await new Promise((resolve,reject)=>{
@@ -736,7 +739,7 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
     // A downloaded native DLL becomes usable only after its browser build is
     // published. In particular, Geode's own restart can happen before that.
     while (true) {
-      const selection = await fetch(modURL('runtime.json'), { cache: 'no-store' });
+      const selection = await fetch(modURL('runtime.json'), { cache: 'default' });
       if (!selection.ok) throw new Error(`the game files (runtime.json) are not on ${GD_FILE_HOSTS.join(', ')}`);
       runtime = await selection.json();
       const compiled = new Set((runtime.mods || []).map(mod => mod.sha256));
@@ -764,7 +767,7 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
     }
     const base = new URL(runtime.base_url || './', siteRoot);
     if (base.origin !== siteRoot.origin) throw new Error('Invalid website runtime location');
-    const splitResponse = await fetch(runtime.split_manifest ? new URL(runtime.split_manifest, siteRoot) : new URL('split-assets.json', base), { cache: 'no-store' });
+    const splitResponse = await fetch(runtime.split_manifest ? new URL(runtime.split_manifest, siteRoot) : new URL('split-assets.json', base), { cache: 'default' });
     if (!splitResponse.ok) throw new Error('The split game files are unavailable');
     const assets = await splitResponse.json();
     const loader = createSplitLoader(assets, $('loading-text'), { baseURL: base.href, concurrency: 2, streaming: true });
@@ -798,13 +801,25 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
   // Phones and tablets (a touch screen as the main input) get the low-end settings: 720 lines, less file cache.
   const touchDevice = matchMedia('(pointer: coarse)').matches;
   const lowEnd = chromebook || touchDevice || cores <= 4 || memoryGB <= 4, smallGPU = chromebook || touchDevice || cores <= 2 || memoryGB <= 4, lowMemory = chromebook || touchDevice || memoryGB <= 4;
+  const qualityOptions = ['auto','performance','balanced','high','native'];
+  let savedQuality = 'auto';
+  try { savedQuality = localStorage.getItem('gd-render-quality') || 'auto'; } catch (_) {}
+  const quality = qualityOptions.includes(savedQuality) ? savedQuality : 'auto';
+  $('gd-quality').value = quality;
+  $('gd-quality-apply').addEventListener('click', () => {
+    try { localStorage.setItem('gd-render-quality', $('gd-quality').value); }
+    catch (_) { alert('Unable to save render quality.'); return; }
+    requestSave(true);
+    const next = new URL(location.href); next.searchParams.delete('res'); location.href = next.href;
+  });
   const res = (() => {
     const m = /^(\d+)x(\d+)$/.exec(q.get('res') || '');
     if (m && +m[1] >= 320 && +m[1] <= 15360 && +m[2] >= 180 && +m[2] <= 8640) return [+m[1], +m[2]];
     const dpr = window.devicePixelRatio || 1;
     // Geometry Dash is landscape only: a phone held upright still gets a landscape screen.
     let width = Math.max(1, Math.round(Math.max(screen.width, screen.height) * dpr)), height = Math.max(1, Math.round(Math.min(screen.width, screen.height) * dpr));
-    if (smallGPU && height > 768) { width = Math.max(1, Math.round(width * 720 / height)); height = 720; }
+    const limit = { auto: lowEnd ? 720 : 1080, performance: 540, balanced: 720, high: 1080, native: Infinity }[quality];
+    if (height > limit) { width = Math.max(1, Math.round(width * limit / height)); height = limit; }
     return [width, height];
   })();
   const aspect = res[0] / res[1];
