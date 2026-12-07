@@ -317,10 +317,10 @@ function createSplitStreamLoader(assets, element, baseURL) {
    Old native mod archives are retained as backups, outside the active mod dir. */
 async function migrateGDSaves() {
   if(!indexedDB.databases)return;
-  const targetName='gd_port_v6',candidates=(await indexedDB.databases()).filter(item=>item.name&&item.name!==targetName);
+  const targetName='gd_port_v6',candidates=(await indexedDB.databases()).filter(item=>item.name==='gd_port');
   candidates.sort((a,b)=>(a.name==='gd_port'?-1:0)-(b.name==='gd_port'?-1:0));
   const open=(name,create=false)=>new Promise((ok,no)=>{
-    const q=indexedDB.open(name,1);q.onupgradeneeded=()=>{if(create&&!q.result.objectStoreNames.contains('files'))q.result.createObjectStore('files');};
+    const q=create?indexedDB.open(name,1):indexedDB.open(name);q.onupgradeneeded=()=>{if(create&&!q.result.objectStoreNames.contains('files'))q.result.createObjectStore('files');};
     q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error);
   });
   const target=await open(targetName,true);
