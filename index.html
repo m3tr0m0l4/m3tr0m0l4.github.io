@@ -232,7 +232,7 @@
 <!-- PORTS -->
 <div id="ports" class="tab">
   <h2 class="small-header">ports</h2>
-  <p>a collection of the "next generation" of web porting. layered with scramjet for security and unblocked guaranteed.</p>
+  <p>a collection of the "next generation" of web porting. ports can open directly or through scramjet, depending on their configuration.</p>
   <div id="portsList">(loading)</div>
 </div>
 
@@ -614,10 +614,13 @@
         if (!port.href || !port.title) return;
         var a = document.createElement('a');
         a.textContent = port.title;
-        a.href = proxy
-          ? proxy.href.replace(/\/$/, '') + '/?url=' + encodeURIComponent(port.href)
-          : '#proxy';
-        if (proxy) {
+        var useScramjet = port.scramjet === true;
+        a.href = useScramjet
+          ? (proxy
+              ? proxy.href.replace(/\/$/, '') + '/?url=' + encodeURIComponent(port.href)
+              : '#proxy')
+          : port.href;
+        if (!useScramjet || proxy) {
           a.target = '_blank';
           a.rel = 'noopener noreferrer';
         } else {
