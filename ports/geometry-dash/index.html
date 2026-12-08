@@ -182,6 +182,45 @@ const GD_FILES = ["https://cdn.jsdelivr.net/gh/web-ports/geometry-dash@eeb12c1d2
   <div id="bar"><div></div></div>
 </div></div>
 <script>
+// The distributed runtime is generated code. Change only the audited build and
+// its host scheduling plumbing; guest clocks, sleeps and frame yields stay intact.
+async function tuneGDRuntime(code, mode = 'safe') {
+  const status = { patch: 'runtime-responsiveness-v1', applied: false, budgetMs: 16, changes: [] };
+  if (mode === 'off') return { code, status: { ...status, reason: 'disabled' } };
+  if (!globalThis.crypto?.subtle) return { code, status: { ...status, reason: 'digest unavailable' } };
+  const supported = 'c9d7dc85d988fa406d0758a452d4c87b1a6ae2d425404041966ad39b3033be54';
+  const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(code))), b => b.toString(16).padStart(2, '0')).join('');
+  const boundary = 'performance.now() - RXCT.lastMacro > 16';
+  const race = `    let done = false;
+    const go = () => {
+      if (!done && !RXC.disposed) {
+        done = true;
+        st.last = st.fstart = RXCT.lastMacro = performance.now();
+        r();
+      }
+    };
+    requestAnimationFrame(go);
+    setTimeout(go, 100);`;
+  if (hash !== supported || code.split(boundary).length !== 3 || code.split(race).length !== 2) {
+    return { code, status: { ...status, budgetMs: null, reason: 'unsupported runtime', sha256: hash } };
+  }
+  // Cancel the loser of the existing rAF/watchdog race. Upstream otherwise
+  // executes a redundant timer task 100 ms after EVERY vsynced frame.
+  code = code.replace(race, race.replace('let done = false;', 'let done = false, frameRequest, timeout;')
+    .replace('done = true;', 'done = true; clearTimeout(timeout); cancelAnimationFrame(frameRequest);')
+    .replace('requestAnimationFrame(go);', 'frameRequest = requestAnimationFrame(go);')
+    .replace('setTimeout(go, 100);', 'timeout = setTimeout(go, 100);'));
+  status.changes.push('cancel-redundant-frame-watchdog');
+  // Opt-in only: shorter slices regressed CPU-throttled frame times in tests.
+  // This is a maximum microtask execution slice at existing guest thread
+  // switches, NOT a sleep or a frame interval. MessageChannel resumes immediately
+  // after giving browser input a task turn. No FPS cap or simulation change.
+  if (mode === 'short-slices') {
+    code = code.replaceAll(boundary, 'performance.now() - RXCT.lastMacro > 4');
+    status.budgetMs = 4; status.changes.push('experimental-short-slices');
+  }
+  return { code, status: { ...status, applied: true, sha256: hash } };
+}
 /* Exact runtime routes, bounded transfers and ordered Blob reconstruction. */
 function createSplitLoader(assets, element, {baseURL=document.baseURI, concurrency=2, streaming=false}={}) {
   if (streaming) return createSplitStreamLoader(assets, element, baseURL);
@@ -786,7 +825,11 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
     startupAssets = loader;
     await loader.download();
     await new Promise((resolve, reject) => {
-      fetch(new URL('gd.js', base).href).then(r => { if (!r.ok) throw new Error(); return r.text(); }).then(code => {
+      fetch(new URL('gd.js', base).href).then(r => { if (!r.ok) throw new Error(); return r.text(); }).then(async code => {
+        const tuned = await tuneGDRuntime(code, q.get('runtimeTuning') || 'safe');
+        M.runtimeTuning = tuned.status;
+        if (!tuned.status.applied) console.info('[gd-performance]', tuned.status.reason);
+        code = tuned.code;
         const script = document.createElement('script'); script.src = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
         script.onload = resolve; script.onerror = () => reject(new Error('Unable to load the game runtime'));
         document.head.appendChild(script);
@@ -866,13 +909,21 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
   const toggle = (el, on) => { el.style.display = (on ?? (el.style.display === 'none' || !el.style.display)) ? 'block' : 'none'; };
   // ---- input -> guest window messages
   // Sample input dispatch delays, without adding timers or delaying input.
-  const inputSamples = [], longTasks = [];
+  const inputSamples = [], longTasks = [], submissionSamples = [], pendingInputs = [], rafSamples = [];
+  const detailedDiagnostics = q.get('gdDiagnostics') === '1';
+  let measurementStartedAt = performance.now();
+  const bounded = (a, value, limit = 1024) => { a.push(value); if (a.length > limit) a.shift(); };
+  const summarize = values => {
+    const a = values.slice().sort((a,b) => a-b), at = p => a.length ? a[Math.min(a.length-1, Math.floor(a.length*p))] : null;
+    return { count:a.length, p50:at(.5), p95:at(.95), p99:at(.99), max:a.at(-1)??null };
+  };
   const recordInput = e => {
     if (!M?.__presented || !e.isTrusted) return;
     const delay = performance.now() - e.timeStamp;
     if (delay >= 0 && delay < 10000) {
       inputSamples.push({type:e.type, delay:Math.round(delay*100)/100});
       if (inputSamples.length > 256) inputSamples.shift();
+      if (detailedDiagnostics && !document.hidden) bounded(pendingInputs, performance.now(), 256);
     }
   };
   for (const type of ['pointerdown','pointerup','keydown','keyup']) addEventListener(type, recordInput, {capture:true,passive:true});
@@ -886,15 +937,30 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
       }).observe({type:'longtask'});
     }
   } catch (_) {}
-  $('gd-diagnostics').addEventListener('click', async () => {
-    const sorted = inputSamples.map(s=>s.delay).sort((a,b)=>a-b);
-    const pct = p => sorted.length ? sorted[Math.min(sorted.length-1,Math.floor(sorted.length*p))] : null;
+  window.gdPerformanceReport = () => {
     const frames = M?.perf?.() || null;
-    const report = {browser:navigator.userAgent,resolution:res,lowEnd,latencyMode,
+    const ctx = M?.audioContext;
+    return {browser:navigator.userAgent,resolution:res,lowEnd,latencyMode,
+      elapsedMs:performance.now()-measurementStartedAt,
+      runtimeRevision:M?.runtimeRevision??null, tuning:M?.runtimeTuning??null,
+      diagnostics:detailedDiagnostics, visibility:document.visibilityState,
       context:actualGL?.getContextAttributes() || null,
-      inputDispatchMs:{count:sorted.length,p50:pct(.5),p95:pct(.95),max:sorted.at(-1)??null},
+      inputDispatchMs:summarize(inputSamples.map(s=>s.delay)),
+      // Submission is a host boundary, not proof the guest used the input or
+      // the monitor displayed it. rAF measures browser opportunities, not photons.
+      dispatchToNextSubmissionMs:summarize(submissionSamples),
+      animationFrameIntervalMs:summarize(rafSamples),
       longTasksMs:longTasks.slice(),frames, runtime:globalThis.__rxcStats || null,
-      audio:{targetMs:globalThis.__rxcAudio?.targetMs??null,gaps:globalThis.__rxcAudio?.gaps??null}};
+      audio:{...globalThis.__rxcAudio,countersSinceStartup:true,state:ctx?.state??null,sampleRate:ctx?.sampleRate??null,
+        baseLatencyMs:ctx?.baseLatency == null ? null : ctx.baseLatency*1000,
+        outputLatencyMs:ctx?.outputLatency == null ? null : ctx.outputLatency*1000}};
+  };
+  window.gdResetPerformanceReport = () => {
+    inputSamples.length = longTasks.length = submissionSamples.length = pendingInputs.length = rafSamples.length = 0;
+    measurementStartedAt = performance.now(); M?.perf?.(true);
+  };
+  $('gd-diagnostics').addEventListener('click', async () => {
+    const report = window.gdPerformanceReport();
     try { await navigator.clipboard.writeText(JSON.stringify(report,null,2)); $('gd-diagnostics').textContent='report copied'; }
     catch (_) { const link=document.createElement('a'); const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'})); link.href=url;link.download='gd-performance.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000); }
   });
@@ -1226,6 +1292,22 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
       onFirstFrame: () => { startupAssets?.releaseAssets(['gd.wasm','image.bin']); const revision = runtime?.revision; setTimeout(() => gdOffline.isSaved().then(saved => saved ? gdOffline.save({ quiet: true }) : gdOffline.prune(revision)).catch(() => {}), 20000); flushStartupLog(); startupLogActive = false; bar.parentElement.classList.remove('indeterminate'); bar.style.width = '100%'; $('overlay').classList.add('hidden'); if (!watchedJobs.size) { $('mod-install').hidden = true; $('mod-restart').hidden = true; } $('hint').classList.add('show'); setTimeout(() => $('hint').classList.remove('show'), 5000); canvas.focus(); },
     };
     window.gd_port = M;
+    if (detailedDiagnostics) {
+      let lastPresent, lastRAF = 0;
+      Object.defineProperty(M, '__lastPresent', { configurable:true, get:()=>lastPresent, set:value=>{
+        lastPresent = value;
+        const now = performance.now();
+        for (const at of pendingInputs) bounded(submissionSamples, now-at);
+        pendingInputs.length = 0;
+      }});
+      const sampleRAF = now => {
+        if (M.runtimeDisposed || engineExited) return;
+        if (document.hidden || !M.__presented) { lastRAF = 0; pendingInputs.length = 0; }
+        else { if (lastRAF) bounded(rafSamples, now-lastRAF); lastRAF = now; }
+        requestAnimationFrame(sampleRAF);
+      };
+      requestAnimationFrame(sampleRAF);
+    }
     // The guest and WebGL execute cooperatively on this one engine thread.
     // the engine loads levels synchronously (no frames for many seconds): show a spinner whenever frames stop for 1.5 s
     setInterval(() => { const t = M.__lastPresent; $('busy').classList.toggle('show', !!t && performance.now() - t > 1500); }, 250);

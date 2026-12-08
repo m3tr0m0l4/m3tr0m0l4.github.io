@@ -1,0 +1,323 @@
+[
+  {
+    "report": {
+      "browser": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
+      "resolution": [
+        1280,
+        720
+      ],
+      "lowEnd": false,
+      "latencyMode": false,
+      "elapsedMs": 10985.10000000149,
+      "runtimeRevision": "bdd38bf1f740c727",
+      "tuning": {
+        "patch": "runtime-responsiveness-v1",
+        "applied": false,
+        "budgetMs": 16,
+        "changes": [],
+        "reason": "disabled"
+      },
+      "diagnostics": true,
+      "visibility": "visible",
+      "context": {
+        "alpha": false,
+        "antialias": false,
+        "depth": true,
+        "desynchronized": false,
+        "failIfMajorPerformanceCaveat": false,
+        "powerPreference": "high-performance",
+        "premultipliedAlpha": false,
+        "preserveDrawingBuffer": false,
+        "stencil": true,
+        "xrCompatible": false
+      },
+      "inputDispatchMs": {
+        "count": 256,
+        "p50": 3.1,
+        "p95": 17.4,
+        "p99": 22.9,
+        "max": 31.6
+      },
+      "dispatchToNextSubmissionMs": {
+        "count": 280,
+        "p50": 14.399999998509884,
+        "p95": 377.1000000014901,
+        "p99": 589.3000000044703,
+        "max": 679.8000000044703
+      },
+      "animationFrameIntervalMs": {
+        "count": 655,
+        "p50": 16.69999999999709,
+        "p95": 17.099999999998545,
+        "p99": 18.19999999999709,
+        "max": 33.30000000000291
+      },
+      "longTasksMs": [
+        56
+      ],
+      "frames": {
+        "frames": 560,
+        "avgFps": 51.0055375699817,
+        "p50": 16.299999237060547,
+        "p90": 22.299999237060547,
+        "p99": 40.29999923706055,
+        "max": 696.9000244140625,
+        "over33": 7,
+        "over50": 5,
+        "over100": 5,
+        "slow": [
+          {
+            "t": 25309,
+            "ms": 455,
+            "draws": 40,
+            "links": 0,
+            "combos": 0,
+            "fetches": 2,
+            "fetchMs": 406,
+            "wFrame": 0,
+            "wQuery": 0,
+            "nQuery": 0
+          },
+          {
+            "t": 27931,
+            "ms": 151,
+            "draws": 42,
+            "links": 0,
+            "combos": 0,
+            "fetches": 2,
+            "fetchMs": 114,
+            "wFrame": 0,
+            "wQuery": 0,
+            "nQuery": 0
+          },
+          {
+            "t": 31819,
+            "ms": 697,
+            "draws": 48,
+            "links": 0,
+            "combos": 0,
+            "fetches": 6,
+            "fetchMs": 646,
+            "wFrame": 0,
+            "wQuery": 0,
+            "nQuery": 0
+          },
+          {
+            "t": 33435,
+            "ms": 520,
+            "draws": 42,
+            "links": 0,
+            "combos": 0,
+            "fetches": 4,
+            "fetchMs": 472,
+            "wFrame": 0,
+            "wQuery": 0,
+            "nQuery": 0
+          },
+          {
+            "t": 33714,
+            "ms": 116,
+            "draws": 42,
+            "links": 0,
+            "combos": 0,
+            "fetches": 0,
+            "fetchMs": 0,
+            "wFrame": 0,
+            "wQuery": 0,
+            "nQuery": 0
+          }
+        ]
+      },
+      "runtime": {
+        "fps": 60.37810551294674,
+        "busy": 0.41670790859179574,
+        "cacheMB": 23,
+        "c": {
+          "reads": 1,
+          "fetches": 0,
+          "fetchKB": 0,
+          "fetchMs": 0,
+          "switches": 376,
+          "sleeps": 4,
+          "sleepMs": 0,
+          "yieldMs": 15.199999995529652,
+          "hopAct": 2.1999999955296516,
+          "hops": 4
+        }
+      },
+      "audio": {
+        "starve": 41780,
+        "gaps": 11,
+        "drop": 0,
+        "qmin": 0,
+        "qmax": 4605,
+        "trim": 1882,
+        "targetMs": 50,
+        "countersSinceStartup": true,
+        "state": "running",
+        "sampleRate": 48000,
+        "baseLatencyMs": 10,
+        "outputLatencyMs": 40
+      }
+    },
+    "watchdog": {
+      "scheduled": 520,
+      "fired": 521
+    },
+    "conditions": {
+      "mode": "off",
+      "scene": "menu",
+      "cpu": "1",
+      "yield": "guest setting"
+    }
+  },
+  {
+    "report": {
+      "browser": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
+      "resolution": [
+        1280,
+        720
+      ],
+      "lowEnd": false,
+      "latencyMode": false,
+      "elapsedMs": 10682,
+      "runtimeRevision": "bdd38bf1f740c727",
+      "tuning": {
+        "patch": "runtime-responsiveness-v1",
+        "applied": true,
+        "budgetMs": 16,
+        "changes": [
+          "cancel-redundant-frame-watchdog"
+        ],
+        "sha256": "c9d7dc85d988fa406d0758a452d4c87b1a6ae2d425404041966ad39b3033be54"
+      },
+      "diagnostics": true,
+      "visibility": "visible",
+      "context": {
+        "alpha": false,
+        "antialias": false,
+        "depth": true,
+        "desynchronized": false,
+        "failIfMajorPerformanceCaveat": false,
+        "powerPreference": "high-performance",
+        "premultipliedAlpha": false,
+        "preserveDrawingBuffer": false,
+        "stencil": true,
+        "xrCompatible": false
+      },
+      "inputDispatchMs": {
+        "count": 256,
+        "p50": 2.6,
+        "p95": 17.4,
+        "p99": 26.2,
+        "max": 34
+      },
+      "dispatchToNextSubmissionMs": {
+        "count": 280,
+        "p50": 13.399999998509884,
+        "p95": 184.30000000447035,
+        "p99": 459.3999999985099,
+        "max": 493.5
+      },
+      "animationFrameIntervalMs": {
+        "count": 640,
+        "p50": 16.69999999999709,
+        "p95": 17,
+        "p99": 17.5,
+        "max": 33.5
+      },
+      "longTasksMs": [],
+      "frames": {
+        "frames": 601,
+        "avgFps": 56.336707896402274,
+        "p50": 16.200000762939453,
+        "p90": 21.700000762939453,
+        "p99": 33.900001525878906,
+        "max": 540.5,
+        "over33": 7,
+        "over50": 3,
+        "over100": 2,
+        "slow": [
+          {
+            "t": 31686,
+            "ms": 460,
+            "draws": 43,
+            "links": 0,
+            "combos": 0,
+            "fetches": 2,
+            "fetchMs": 427,
+            "wFrame": 0,
+            "wQuery": 0,
+            "nQuery": 0
+          },
+          {
+            "t": 35246,
+            "ms": 541,
+            "draws": 42,
+            "links": 0,
+            "combos": 0,
+            "fetches": 2,
+            "fetchMs": 512,
+            "wFrame": 0,
+            "wQuery": 0,
+            "nQuery": 0
+          },
+          {
+            "t": 36549,
+            "ms": 98,
+            "draws": 42,
+            "links": 0,
+            "combos": 0,
+            "fetches": 0,
+            "fetchMs": 0,
+            "wFrame": 0,
+            "wQuery": 0,
+            "nQuery": 0
+          }
+        ]
+      },
+      "runtime": {
+        "fps": 54.86284289276808,
+        "busy": 0.47600997505045295,
+        "cacheMB": 23,
+        "c": {
+          "reads": 0,
+          "fetches": 0,
+          "fetchKB": 0,
+          "fetchMs": 0,
+          "switches": 344,
+          "sleeps": 4,
+          "sleepMs": 0,
+          "yieldMs": 4.700000010430813,
+          "hopAct": 2.5999999940395355,
+          "hops": 4,
+          "stats": 12
+        }
+      },
+      "audio": {
+        "starve": 32041,
+        "gaps": 9,
+        "drop": 0,
+        "qmin": 0,
+        "qmax": 4741,
+        "trim": 2566,
+        "targetMs": 50,
+        "countersSinceStartup": true,
+        "state": "running",
+        "sampleRate": 48000,
+        "baseLatencyMs": 10,
+        "outputLatencyMs": 40
+      }
+    },
+    "watchdog": {
+      "scheduled": 555,
+      "fired": 0
+    },
+    "conditions": {
+      "mode": "safe",
+      "scene": "menu",
+      "cpu": "1",
+      "yield": "guest setting"
+    }
+  }
+]

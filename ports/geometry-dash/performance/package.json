@@ -1,0 +1,6 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node verify.mjs", "bench": "node bench.mjs" },
+  "devDependencies": { "playwright": "1.65.2", "wabt": "1.0.39" }
+}
