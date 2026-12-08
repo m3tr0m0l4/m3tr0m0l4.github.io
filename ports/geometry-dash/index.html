@@ -164,6 +164,7 @@ const GD_FILES = ["https://cdn.jsdelivr.net/gh/web-ports/geometry-dash@eeb12c1d2
 <div id="site"><button id="site-btn" aria-expanded="false" aria-controls="site-menu">&#9662; Menu</button><button id="kbd-btn" hidden aria-label="Type text">&#9000; Type</button></div>
 <div id="site-menu" hidden role="dialog" aria-label="Site menu">
   <label for="gd-quality">render quality:</label> <select id="gd-quality"><option value="auto">auto (recommended)</option><option value="performance">performance (540p)</option><option value="balanced">balanced (720p)</option><option value="high">high (1080p)</option><option value="native">native resolution</option></select><button id="gd-quality-apply">apply &amp; restart</button><small>Lower resolution reduces graphics load. Save your progress before restarting.</small>
+  <label for="gd-pacing">frame pacing:</label> <select id="gd-pacing"><option value="60">stable 60 fps</option><option value="120">120 fps</option><option value="auto">adaptive</option><option value="mc">uncapped</option></select><small>Apply &amp; restart to change render quality or pacing.</small>
   <p id="offline-status" role="status">Not saved for offline play.</p>
   <button id="offline-save">Save for offline play</button><button id="offline-remove" hidden>Remove offline copy</button>
   <div id="touch-tools" hidden><button id="fullscreen-btn">Full screen</button><button id="arrows-btn" aria-pressed="false">Show left/right buttons</button></div>
@@ -816,11 +817,15 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
   try { savedQuality = localStorage.getItem('gd-render-quality') || 'auto'; } catch (_) {}
   const quality = qualityOptions.includes(savedQuality) ? savedQuality : 'auto';
   $('gd-quality').value = quality;
+  let pacing = '60';
+  try { pacing = localStorage.getItem('gd-frame-pacing') || '60'; } catch (_) {}
+  if (!['60','120','auto','mc'].includes(pacing)) pacing = '60';
+  $('gd-pacing').value = pacing;
   $('gd-quality-apply').addEventListener('click', () => {
-    try { localStorage.setItem('gd-render-quality', $('gd-quality').value); }
+    try { localStorage.setItem('gd-render-quality', $('gd-quality').value); localStorage.setItem('gd-frame-pacing', $('gd-pacing').value); }
     catch (_) { alert('Unable to save render quality.'); return; }
     requestSave(true);
-    const next = new URL(location.href); next.searchParams.delete('res'); location.href = next.href;
+    const next = new URL(location.href); next.searchParams.delete('res'); next.searchParams.delete('yield'); location.href = next.href;
   });
   const res = (() => {
     const m = /^(\d+)x(\d+)$/.exec(q.get('res') || '');
@@ -871,7 +876,7 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
   const touchEnd = e => {
     if (e.pointerType === 'mouse' || !touches.delete(e.pointerId)) return;
     if (e.pointerId === touchLead) touchLead = [...touches].pop() ?? null;
-    if (!touches.size) { const [x, y] = pos(e); ev('rxc_ev_mouse', 2, x, y, 0, 0); requestSave(false); }
+    if (!touches.size) { const [x, y] = pos(e); ev('rxc_ev_mouse', 2, x, y, 0, 0); }
     if (autoFull && e.type === 'pointerup') { autoFull = false; fullScreen(); }
   };
   canvas.addEventListener('pointerup', touchEnd); canvas.addEventListener('pointercancel', touchEnd);
@@ -999,7 +1004,7 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
     if (!started || e.target === kbd) return; const k = K[e.code]; if (!k) return;
     e.preventDefault();
     if (heldAlone.delete(e.code)) return;                     // a Cmd shortcut already released its key
-    send(() => ev('rxc_ev_key', 0, k[0], k[1], k[2] ? 2 : 0)); requestSave(false);
+    send(() => ev('rxc_ev_key', 0, k[0], k[1], k[2] ? 2 : 0));
   });
   canvas.addEventListener('mousemove', e => {
     if (locked()) { if (e.movementX || e.movementY) ev('rxc_ev_mouse_raw', e.movementX, e.movementY, 0); }
@@ -1010,11 +1015,25 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
       if ((e.movementX || e.movementY) && M && M._rxc_raw_mouse_wanted && M._rxc_raw_mouse_wanted()) ev('rxc_ev_mouse_raw', e.movementX, e.movementY, 1);
     }
   });
+  // Track only actual game presses; menu clicks must not inject orphan releases.
+  const gameMouseButtons = new Set();
   canvas.addEventListener('mousedown', e => {
-    canvas.focus(); selectAll = false;
-    const [x, y] = locked() ? [-1, -1] : pos(e); ev('rxc_ev_mouse', 1, x, y, e.button, 0); e.preventDefault();
+    if (!M?.__presented || gameMouseButtons.has(e.button)) return;
+    if (document.activeElement !== canvas) canvas.focus({preventScroll:true});
+    selectAll = false;
+    gameMouseButtons.add(e.button);
+    const [x, y] = locked() ? [-1, -1] : pos(e);
+    ev('rxc_ev_mouse', 1, x, y, e.button, 0); e.preventDefault();
   });
-  addEventListener('mouseup', e => { if (!started) return; const [x, y] = locked() ? [-1, -1] : pos(e); ev('rxc_ev_mouse', 2, x, y, e.button, 0); requestSave(false); });
+  addEventListener('mouseup', e => {
+    if (!gameMouseButtons.delete(e.button)) return;
+    const [x, y] = locked() ? [-1, -1] : pos(e);
+    ev('rxc_ev_mouse', 2, x, y, e.button, 0);
+  });
+  addEventListener('blur', () => {
+    for (const button of gameMouseButtons) ev('rxc_ev_mouse', 2, -1, -1, button, 0);
+    gameMouseButtons.clear();
+  });
   canvas.addEventListener('wheel', e => { ev('rxc_ev_mouse', 3, -1, -1, 0, -Math.sign(e.deltaY) * 120); e.preventDefault(); }, { passive: false });
   canvas.addEventListener('contextmenu', e => e.preventDefault());
   addEventListener('focus', () => ev('rxc_ev_focus', 1)); addEventListener('blur', () => { ev('rxc_ev_focus', 0); requestSave(true); });
@@ -1131,7 +1150,7 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
     M = {
       databaseName: 'gd_port_v6',
       canvas, arguments: [launchArgs()], // Pacing follows GD's own Vertical Sync setting (wglSwapIntervalEXT) unless low-end: see library.js
-      yieldMode: lowEnd ? 'auto' : undefined, fpsCap: 0,
+      yieldMode: pacing === '60' || pacing === '120' ? 'cap' : pacing, fpsCap: pacing === '120' ? 120 : 60,
       fileCacheMB: lowMemory ? 64 : 128,
       pauseWorkPending: () => !!(M && M._rxc_gd_save_pending && M._rxc_gd_save_pending()),
       extraPersistentRoots: ['C:\\game\\geode'],
