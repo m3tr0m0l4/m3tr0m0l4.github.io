@@ -507,7 +507,7 @@ globalThis.gdOffline = (() => {
 // where the game data (manifest.json + game/) is served from: '' = next to this page, or a CDN base such as
 // 'https://cdn.jsdelivr.net/gh/<user>/<repo>@<tag>/' (build.py pack writes the chunked tree)
 const GAME_BASE = '';
-const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GUEST_GL: '1', GD_PORT_GD_MONITOR_RES: '1', GD_PORT_GD_UNCAPPED: '1', GD_PORT_GD_AUTOSAVE: '10', GD_PORT_VNET_RAW: '1', GD_PORT_VNET_PUBLIC: '1', GD_PORT_VNET_HOSTS: 'www.boomlings.com,audio.ngfiles.com,geometrydashfiles.b-cdn.net,www.newgrounds.com', GD_PORT_LENIENT: '0', GD_PORT_DEFER_DLLS: 'geode.node-ids.dll', GD_PORT_EXE_PATH: 'C:\\game\\GeometryDash.exe' };
+const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GUEST_GL: '1', GD_PORT_GD_MONITOR_RES: '1', GD_PORT_GD_UNCAPPED: '1', GD_PORT_GD_AUTOSAVE: '10', GD_PORT_VNET_RAW: '1', GD_PORT_VNET_PUBLIC: '1', GD_PORT_VNET_HOSTS: 'www.boomlings.com,www.robtopgames.org,robtopgames.org,audio.ngfiles.com,geometrydashfiles.b-cdn.net,www.newgrounds.com', GD_PORT_LENIENT: '0', GD_PORT_DEFER_DLLS: 'geode.node-ids.dll', GD_PORT_EXE_PATH: 'C:\\game\\GeometryDash.exe' };
 (() => {
   const $ = id => document.getElementById(id);
   const canvas = $('canvas'), statusEl = $('status');
