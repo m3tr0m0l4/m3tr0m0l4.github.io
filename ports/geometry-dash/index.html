@@ -164,6 +164,8 @@ const GD_FILES = ["https://cdn.jsdelivr.net/gh/web-ports/geometry-dash@eeb12c1d2
 <div id="site"><button id="site-btn" aria-expanded="false" aria-controls="site-menu">&#9662; Menu</button><button id="kbd-btn" hidden aria-label="Type text">&#9000; Type</button></div>
 <div id="site-menu" hidden role="dialog" aria-label="Site menu">
   <label for="gd-quality">render quality:</label> <select id="gd-quality"><option value="auto">auto (recommended)</option><option value="performance">performance (540p)</option><option value="balanced">balanced (720p)</option><option value="high">high (1080p)</option><option value="native">native resolution</option></select><button id="gd-quality-apply">apply &amp; restart</button><small>Lower resolution reduces graphics load. Save your progress before restarting.</small>
+  <p><button id="gd-latency-mode">low-latency graphics (experimental): off</button><button id="gd-diagnostics">copy performance report</button></p>
+  <small>Graphics mode takes effect after restarting. Copy a report immediately after a level that feels unresponsive.</small>
   <p id="offline-status" role="status">Not saved for offline play.</p>
   <button id="offline-save">Save for offline play</button><button id="offline-remove" hidden>Remove offline copy</button>
   <div id="touch-tools" hidden><button id="fullscreen-btn">Full screen</button><button id="arrows-btn" aria-pressed="false">Show left/right buttons</button></div>
@@ -833,6 +835,24 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
     if (height > limit) { width = Math.max(1, Math.round(width * limit / height)); height = limit; }
     return [width, height];
   })();
+  // WebGL context hints must be set before the engine creates its context.
+  let latencyMode = false;
+  try { latencyMode = localStorage.getItem('gd-low-latency') === '1'; } catch (_) {}
+  const latencyButton = $('gd-latency-mode');
+  latencyButton.textContent = 'low-latency graphics (experimental): ' + (latencyMode ? 'on' : 'off');
+  latencyButton.addEventListener('click', () => {
+    try { localStorage.setItem('gd-low-latency', latencyMode ? '0' : '1'); }
+    catch (_) { return; }
+    latencyButton.textContent = 'low-latency graphics: restart to apply';
+  });
+  const originalGetContext = canvas.getContext.bind(canvas);
+  let actualGL = null;
+  canvas.getContext = function(type, attrs) {
+    if (type !== 'webgl' && type !== 'webgl2' && type !== 'experimental-webgl') return originalGetContext(type, attrs);
+    const context = originalGetContext(type, latencyMode ? {...attrs, desynchronized:true, powerPreference:'high-performance'} : attrs);
+    if (context) actualGL = context;
+    return context;
+  };
   const aspect = res[0] / res[1];
   canvas.width = res[0]; canvas.height = res[1];
   const vh = CSS.supports('height', '100dvh') ? '100dvh' : '100vh';   // the visible height, without mobile browser bars
@@ -845,6 +865,39 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
 
   const toggle = (el, on) => { el.style.display = (on ?? (el.style.display === 'none' || !el.style.display)) ? 'block' : 'none'; };
   // ---- input -> guest window messages
+  // Sample input dispatch delays, without adding timers or delaying input.
+  const inputSamples = [], longTasks = [];
+  const recordInput = e => {
+    if (!M?.__presented || !e.isTrusted) return;
+    const delay = performance.now() - e.timeStamp;
+    if (delay >= 0 && delay < 10000) {
+      inputSamples.push({type:e.type, delay:Math.round(delay*100)/100});
+      if (inputSamples.length > 256) inputSamples.shift();
+    }
+  };
+  for (const type of ['pointerdown','pointerup','keydown','keyup']) addEventListener(type, recordInput, {capture:true,passive:true});
+  try {
+    if (PerformanceObserver.supportedEntryTypes?.includes('longtask')) {
+      new PerformanceObserver(list => {
+        for (const entry of list.getEntries()) {
+          longTasks.push(Math.round(entry.duration));
+          if (longTasks.length > 100) longTasks.shift();
+        }
+      }).observe({type:'longtask'});
+    }
+  } catch (_) {}
+  $('gd-diagnostics').addEventListener('click', async () => {
+    const sorted = inputSamples.map(s=>s.delay).sort((a,b)=>a-b);
+    const pct = p => sorted.length ? sorted[Math.min(sorted.length-1,Math.floor(sorted.length*p))] : null;
+    const frames = M?.perf?.() || null;
+    const report = {browser:navigator.userAgent,resolution:res,lowEnd,latencyMode,
+      context:actualGL?.getContextAttributes() || null,
+      inputDispatchMs:{count:sorted.length,p50:pct(.5),p95:pct(.95),max:sorted.at(-1)??null},
+      longTasksMs:longTasks.slice(),frames, runtime:globalThis.__rxcStats || null,
+      audio:{targetMs:globalThis.__rxcAudio?.targetMs??null,gaps:globalThis.__rxcAudio?.gaps??null}};
+    try { await navigator.clipboard.writeText(JSON.stringify(report,null,2)); $('gd-diagnostics').textContent='report copied'; }
+    catch (_) { const link=document.createElement('a'); const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'})); link.href=url;link.download='gd-performance.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000); }
+  });
   const ev = (name, ...a) => { if (M && M['_' + name]) M['_' + name](...a); };
   const locked = () => document.pointerLockElement === canvas;
   const pos = e => { const r = canvas.getBoundingClientRect(), cw = (M && M.canvasW) || canvas.width, ch = (M && M.canvasH) || canvas.height; return [Math.round((e.clientX - r.left) * cw / r.width), Math.round((e.clientY - r.top) * ch / r.height)]; };
@@ -1002,10 +1055,11 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
     if (heldAlone.delete(e.code)) return;                     // a Cmd shortcut already released its key
     send(() => ev('rxc_ev_key', 0, k[0], k[1], k[2] ? 2 : 0));
   });
+  let lastMouseX = NaN, lastMouseY = NaN;
   canvas.addEventListener('mousemove', e => {
     if (locked()) { if (e.movementX || e.movementY) ev('rxc_ev_mouse_raw', e.movementX, e.movementY, 0); }
     else {
-      const [x, y] = pos(e); ev('rxc_ev_mouse', 0, x, y, 0, 0);
+      const [x, y] = pos(e); if (x !== lastMouseX || y !== lastMouseY) { lastMouseX = x; lastMouseY = y; ev('rxc_ev_mouse', 0, x, y, 0, 0); }
       // Windows raw input reports mouse deltas whether or not the cursor is locked: games that read the mouse through
       // WM_INPUT get them as well as the absolute position
       if ((e.movementX || e.movementY) && M && M._rxc_raw_mouse_wanted && M._rxc_raw_mouse_wanted()) ev('rxc_ev_mouse_raw', e.movementX, e.movementY, 1);
