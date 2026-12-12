@@ -168,6 +168,8 @@ const GD_FILES = ["https://cdn.jsdelivr.net/gh/web-ports/geometry-dash@eeb12c1d2
   <small>Copy a report immediately after a level that feels unresponsive.</small>
   <p><button id="gd-reset-diagnostics">reset measurements</button><button id="gd-local-assets">prepare local assets &amp; restart</button><button id="gd-stream-assets">stream assets &amp; restart</button></p>
   <small>Local mode downloads about 316 MiB of game assets (thousands of requests). Progress and saves are separate.</small>
+  <p><label for="gd-profile">test profile:</label> <select id="gd-profile"><option value="normal">normal</option><option value="clean">Geode safe mode</option><option value="native">native timing (experimental)</option></select><label><input type="checkbox" id="gd-direct-input"> direct gameplay keys</label><button id="gd-profile-apply">apply &amp; restart</button></p>
+  <small>Safe mode uses Geode's launch flag without uninstalling mods. Native timing removes the port's two timing overrides. Direct keys bypass the clipboard queue and auto-repeat.</small>
   <p id="offline-status" role="status">Not saved for offline play.</p>
   <button id="offline-save">Save for offline play</button><button id="offline-remove" hidden>Remove offline copy</button>
   <div id="touch-tools" hidden><button id="fullscreen-btn">Full screen</button><button id="arrows-btn" aria-pressed="false">Show left/right buttons</button></div>
@@ -220,6 +222,12 @@ async function tuneGDRuntime(code, mode = 'safe') {
     code=code.replace(manifestAnchor,()=>"    const assetMode=new URLSearchParams(location.search).get(\"assets\")||\"stream\";\n    const trace={mode:assetMode,pending:0,reads:0,waitMs:0,recent:[],files:Object.create(null),local:null};\n    Module[\"assetTrace\"]=trace;\n    for(const name of [\"readRange\",\"readRangeInto\"]){\n      const original=RXC[name];\n      RXC[name]=function(rel,off,n,...rest){\n        const at=performance.now(),result=original.call(this,rel,off,n,...rest);\n        if(!(result instanceof Promise))return result;\n        trace.pending++;\n        const finish=failed=>{\n          const ms=Math.round((performance.now()-at)*10)/10;\n          trace.pending--;trace.reads++;trace.waitMs+=ms;\n          const stats=trace.files[rel]||(trace.files[rel]={count:0,ms:0,max:0});\n          stats.count++;stats.ms+=ms;stats.max=Math.max(stats.max,ms);\n          trace.recent.push({file:rel,offset:off,bytes:n,at:Math.round(at),ms,failed});\n          if(trace.recent.length>80)trace.recent.shift();\n        };\n        result.then(()=>finish(false),()=>finish(true));\n        return result;\n      };\n    }\n    if((assetMode===\"local\"||assetMode===\"recorded\")&&RXC.chunked&&globalThis.caches){\n      try{\n        const base=new URL(RXC.base||\".\",document.baseURI).href;\n        const cache=await caches.open(\"gd-assets-v2:\"+base+\":\"+String(Module[\"runtimeRevision\"]||\"pinned\"));\n        const assetURL=(rel,b)=>new URL(RXC.base+\"game/\"+rel.split(String.fromCharCode(92)).map(encodeURIComponent).join(\"/\")+\".\"+b+(RXC.vers&&RXC.vers[rel]?\"?v=\"+RXC.vers[rel]:\"\"),document.baseURI).href;\n        const local=trace.local={hits:0,misses:0,stored:0,errors:0,planned:0,done:0,bytes:0,complete:false};\n        RXC.localAssetFetch=async(url,options={})=>{\n          const key=new URL(url,document.baseURI).href;\n          if(options.cache!==\"no-store\"){\n            const hit=await cache.match(key).catch(()=>null);\n            if(hit){local.hits++;return hit;}\n          }\n          local.misses++;\n          const response=await fetch(url,options);\n          if(response.ok)cache.put(key,response.clone()).then(()=>local.stored++,()=>local.errors++);\n          return response;\n        };\n        if(assetMode===\"local\"){\n          const tasks=[];\n          for(const [rel,size] of Object.entries(RXC.manifest)){\n            if(!/^(resources|geode)[/]/i.test(rel.replaceAll(String.fromCharCode(92),\"/\"))||!Number.isFinite(size)||size<=0)continue;\n            for(let b=0;b<Math.ceil(size/RXC.BLOCK);b++)tasks.push([rel,b,Math.min(RXC.BLOCK,size-b*RXC.BLOCK)]);\n          }\n          local.planned=tasks.length;local.bytes=tasks.reduce((n,t)=>n+t[2],0);\n          let next=0,finished=0;\n          const existing=new Set((await cache.keys()).map(r=>r.url));\n          const worker=async()=>{\n            while(next<tasks.length){\n              const [rel,b,bytes]=tasks[next++],url=assetURL(rel,b);\n              try{\n                if(!existing.has(url)){\n                  const r=await fetch(url,{cache:\"default\",priority:\"low\",signal:AbortSignal.timeout(20000)});\n                  if(!r.ok)throw Error(\"HTTP \"+r.status);\n                  const data=await r.arrayBuffer();\n                  if(data.byteLength!==bytes)throw Error(\"wrong asset size\");\n                  await cache.put(url,new Response(data,{headers:{\"Content-Type\":\"application/octet-stream\"}}));\n                  local.stored++;\n                }\n                local.done++;\n              }catch(_){local.errors++;}\n              if(++finished%64===0||finished===tasks.length)RXC.status(\"Preparing local assets: \"+finished+\"/\"+local.planned+\" (\"+local.errors+\" failed)\");\n            }\n          };\n          RXC.status(\"Preparing local assets...\");\n          await Promise.all(Array.from({length:12},worker));\n          local.complete=local.done===local.planned;\n        }\n      }catch(e){trace.localError=String(e);console.warn(\"[gd-assets]\",e);}\n    }\n    RXC.loadPreload();");
     code=code.replace(fetchAnchor,'const r = await (RXC.localAssetFetch || fetch)(url, RXC.chunked ? {');
     status.changes.push('asset-read-tracing','optional-local-asset-cache');
+  }
+  // Exact pinned-runtime probes: do not modify clocks, physics or scheduling.
+  const timingEdits=[["function _rxc_js_now() {\n  return performance.now() - RXC.pausedMs;\n}","function _rxc_js_now() {\n  const now=performance.now(); const edge=Module.__gdInputEdge;\n  if(edge){edge.clockReads++;edge.lastClock=now-RXC.pausedMs;}\n  return now-RXC.pausedMs;\n}"],["  RXC.guestVsync = !!on;","  RXC.guestVsync = !!on;\n  Module.gdTimingState.guestVsync=!!on;"],["  const work = now - st.fstart;","  Module.gdTimingState.yieldMode=mode;\n  const work = now - st.fstart;"],["  Module['runtimeSuspensions'] = () => ({ disposed, pending: pending.size, cancelled, settled });","  Module['runtimeSuspensions'] = () => ({ disposed, pending: pending.size, cancelled, settled });\n  const timing=Module.gdTimingState={guestVsync:null,yieldMode:null,waits:Object.create(null),recentWaits:[],audio:{packets:0,frames:0,maxGapMs:0,gapsOver40ms:0,lastAt:null}};\n  Module.gdResetTiming=()=>{timing.waits=Object.create(null);timing.recentWaits.length=0;timing.audio={packets:0,frames:0,maxGapMs:0,gapsOver40ms:0,lastAt:null};};\n  const diagnostics=new URLSearchParams(location.search).get('gdDiagnostics')==='1';"],["        return new Promise((resolve, reject) => {\n          let active = true;","        const measure=diagnostics && !/thread_switch|yield|sleep/.test(name);\n        const at=measure?performance.now():0;\n        const finish=()=>{if(!measure)return;const ms=performance.now()-at;const w=timing.waits[name]||(timing.waits[name]={count:0,totalMs:0,maxMs:0});w.count++;w.totalMs+=ms;w.maxMs=Math.max(w.maxMs,ms);if(ms>=20){timing.recentWaits.push({name,at,ms});if(timing.recentWaits.length>80)timing.recentWaits.shift();}};\n        return new Promise((resolve, reject) => {\n          let active = true;"],["            ++settled; resolve(value);","            ++settled; finish(); resolve(value);"],["            ++settled; reject(error);","            ++settled; finish(); reject(error);"],["  if (!RXCA.node) return;\n  const o = ptr >>> 2;","  if (!RXCA.node) return;\n  if(Module.__gdDetailed){const a=Module.gdTimingState.audio,now=performance.now();if(a.lastAt!==null){const gap=now-a.lastAt;a.maxGapMs=Math.max(a.maxGapMs,gap);if(gap>40)a.gapsOver40ms++;}a.lastAt=now;a.packets++;a.frames+=frames;}\n  const o = ptr >>> 2;"]];
+  if(timingEdits.every(([a])=>code.split(a).length===2)){
+    for(const [a,z] of timingEdits)code=code.replace(a,()=>z);
+    status.changes.push('guest-clock-and-suspension-probes');
   }
   // Opt-in only: shorter slices regressed CPU-throttled frame times in tests.
   // This is a maximum microtask execution slice at existing guest thread
@@ -893,16 +901,21 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
   const vh = CSS.supports('height', '100dvh') ? '100dvh' : '100vh';   // the visible height, without mobile browser bars
   canvas.style.width = `min(100vw, calc(${vh} * ${aspect}))`;
   canvas.style.height = `min(${vh}, calc(100vw / ${aspect}))`;
+  const diagnosticProfile = ['normal','clean','native'].includes(q.get('profile'))?q.get('profile'):'normal';
+  const directInput=q.get('input')==='direct';
   const launchArgs = () => {
-    const base = q.has('args') ? q.get('args') : '';
+    const base = (q.get('args')||'')+(diagnosticProfile==='clean'?' --geode:safe-mode':'');
     return base.replace(/-screen-width\s+\d+/gi, `-screen-width ${res[0]}`).replace(/-screen-height\s+\d+/gi, `-screen-height ${res[1]}`).replace(/-ResX=\d+/gi, `-ResX=${res[0]}`).replace(/-ResY=\d+/gi, `-ResY=${res[1]}`);
   };
 
+  $('gd-profile').value=diagnosticProfile;$('gd-direct-input').checked=directInput;
+  $('gd-profile-apply').addEventListener('click',()=>{if(!confirm('Save your progress before restarting. Restart now?'))return;requestSave(true);const u=new URL(location.href);u.searchParams.set('profile',$('gd-profile').value);u.searchParams.set('input',$('gd-direct-input').checked?'direct':'normal');u.searchParams.delete('yield');location.href=u.href;});
   const toggle = (el, on) => { el.style.display = (on ?? (el.style.display === 'none' || !el.style.display)) ? 'block' : 'none'; };
   // ---- input -> guest window messages
   // Sample input dispatch delays, without adding timers or delaying input.
   const inputSamples = [], longTasks = [], submissionSamples = [], pendingInputs = [], rafSamples = [], guestEdges = [];
-  const guestEdgeCounts = {mouseDown:0,mouseUp:0,keyDown:0,keyUp:0,unavailable:0,duringAssetWait:0};
+  const guestEdgeCounts = {mouseDown:0,mouseUp:0,keyDown:0,keyUp:0,unavailable:0,duringAssetWait:0,clockReads:0,repeat:0};
+  const edgeToFrame=[],edgePending=[],edgeBatches=[];
   const detailedDiagnostics = q.get('gdDiagnostics') === '1';
   let measurementStartedAt = performance.now();
   const bounded = (a, value, limit = 1024) => { a.push(value); if (a.length > limit) a.shift(); };
@@ -938,7 +951,9 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
       runtimeRevision:M?.runtimeRevision??null, tuning:M?.runtimeTuning??null,
       diagnostics:detailedDiagnostics, visibility:document.visibilityState,
       assetTrace: M?.assetTrace ? {...M.assetTrace,files:Object.entries(M.assetTrace.files).sort((a,b)=>b[1].ms-a[1].ms).slice(0,40).map(([file,stats])=>({file,...stats}))} : null,
-      guestInput:{counts:{...guestEdgeCounts},recent:guestEdges.slice()},
+      profile:{name:diagnosticProfile,directInput,requestedArgs:launchArgs(),timingOverrides:M?.gdTimingOverrides??null},
+      guestTiming:M?.gdTimingState??null, suspensions:M?.runtimeSuspensions?.()??null,
+      guestInput:{counts:{...guestEdgeCounts},recent:guestEdges.slice(),forwardToFrameMs:summarize(edgeToFrame),edgesPerFrame:summarize(edgeBatches),pending:edgePending.length},
       context: (() => { try { const gl = canvas.getContext('webgl2') || canvas.getContext('webgl'); return gl?.getContextAttributes() || null; } catch (_) { return null; } })(),
       inputDispatchMs:summarize(inputSamples.map(s=>s.delay)),
       mouseEdges:{...inputEdges,held:[...gameMouseButtons]},
@@ -954,6 +969,7 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
   window.gdResetPerformanceReport = () => {
     inputSamples.length = longTasks.length = submissionSamples.length = pendingInputs.length = rafSamples.length = guestEdges.length = 0;
     for(const k of Object.keys(guestEdgeCounts))guestEdgeCounts[k]=0;
+    edgeToFrame.length=edgePending.length=edgeBatches.length=0; M?.gdResetTiming?.();
     if(M?.assetTrace&&!M.assetTrace.pending){M.assetTrace.recent.length=0;M.assetTrace.files=Object.create(null);M.assetTrace.reads=M.assetTrace.waitMs=0;}
     measurementStartedAt = performance.now(); M?.perf?.(true);
   };
@@ -970,12 +986,17 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
     const edge=name==='rxc_ev_mouse'&&(a[0]===1||a[0]===2)?(a[0]===1?'mouseDown':'mouseUp'):name==='rxc_ev_key'&&(a[0]===0||a[0]===1)?(a[0]?'keyDown':'keyUp'):null;
     if (!M || typeof M['_'+name]!=='function') {if(edge)guestEdgeCounts.unavailable++;return;}
     const at=edge?performance.now():0;
-    M['_'+name](...a);
+    const probe=edge&&detailedDiagnostics?{clockReads:0,lastClock:null}:null;
+    if(probe)M.__gdInputEdge=probe;
+    try { M['_'+name](...a); } finally {if(probe)M.__gdInputEdge=null;}
     if(edge){
       guestEdgeCounts[edge]++;
+      if(edge==='keyDown'&&(a[3]&1))guestEdgeCounts.repeat++;
+      if(probe)guestEdgeCounts.clockReads+=probe.clockReads;
+      if(detailedDiagnostics&&M.__presented)bounded(edgePending,at,256);
       const pending=M.assetTrace?.pending||0;
       if(pending)guestEdgeCounts.duringAssetWait++;
-      if(detailedDiagnostics)bounded(guestEdges,{edge,code:edge.startsWith('key')?a[1]:a[3],at:Math.round(at*10)/10,callMs:Math.round((performance.now()-at)*100)/100,pendingReads:pending,sinceFrameMs:M.__lastPresent?Math.round(at-M.__lastPresent):null},256);
+      if(detailedDiagnostics)bounded(guestEdges,{edge,code:edge.startsWith('key')?a[1]:a[3],at:Math.round(at*10)/10,callMs:Math.round((performance.now()-at)*100)/100,clockReads:probe?.clockReads??0,lastGuestClock:probe?.lastClock??null,repeat:edge==='keyDown'&&!!(a[3]&1),pendingReads:pending,sinceFrameMs:M.__lastPresent?Math.round(at-M.__lastPresent):null},256);
     }
   };
   const locked = () => document.pointerLockElement === canvas;
@@ -1096,10 +1117,20 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
     pasteWait.text = e.clipboardData?.getData('text/plain') || ''; e.preventDefault(); pasteWait.resolve();
   });
   const MODIFIERS = new Set(['Control', 'Shift', 'Alt', 'Meta', 'CapsLock']), heldAlone = new Set();
+  const directHeld=new Map(), gameplayCodes=new Set(['Space','ArrowUp','ArrowLeft','ArrowRight','KeyW','KeyA','KeyD']);
+  const releaseDirect=()=>{for(const k of directHeld.values())ev('rxc_ev_key',0,k[0],k[1],k[2]?2:0);directHeld.clear();};
+  addEventListener('blur',releaseDirect);
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)releaseDirect();});
+  canvas.addEventListener('blur',releaseDirect);
   addEventListener('keydown', e => {
     if (!started || e.target === kbd) return;
     if (e.code === 'F9') { toggle($('log')); e.preventDefault(); return; }
     const k = K[e.code]; if (!k) return;
+    if(directInput&&M?.__presented&&e.target===canvas&&gameplayCodes.has(e.code)&&!e.ctrlKey&&!e.altKey&&!e.metaKey){
+      e.preventDefault();
+      if(!e.repeat&&!directHeld.has(e.code)){directHeld.set(e.code,k);ev('rxc_ev_key',1,k[0],k[1],k[2]?2:0);}
+      return;
+    }
     const shortcut = (e.ctrlKey || e.metaKey) && !e.altKey && !e.repeat ? e.code : '';
     // Cmd on a Mac: the game expects Ctrl, so the shortcut is sent as a whole Ctrl+key press.
     const asCtrl = shortcut && e.metaKey && !e.ctrlKey;
@@ -1130,6 +1161,8 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
     e.preventDefault();
   });
   addEventListener('keyup', e => {
+    if(directHeld.has(e.code)){const k=directHeld.get(e.code);directHeld.delete(e.code);ev('rxc_ev_key',0,k[0],k[1],k[2]?2:0);e.preventDefault();return;}
+    if(directInput&&e.target===canvas&&gameplayCodes.has(e.code)&&!e.ctrlKey&&!e.altKey&&!e.metaKey){e.preventDefault();return;}
     if (!started || e.target === kbd) return; const k = K[e.code]; if (!k) return;
     e.preventDefault();
     if (heldAlone.delete(e.code)) return;                     // a Cmd shortcut already released its key
@@ -1320,7 +1353,7 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
     status('Loading engine...'); bar.parentElement.classList.add('indeterminate');
     const t0 = performance.now();
     M = {
-      databaseName: 'gd_port_v6',
+      databaseName: 'gd_port_v6', __gdDetailed:detailedDiagnostics,
       canvas, arguments: [launchArgs()], // Pacing follows GD's own Vertical Sync setting (wglSwapIntervalEXT) unless low-end: see library.js
       yieldMode: lowEnd ? 'auto' : undefined, fpsCap: 0,
       fileCacheMB: lowMemory ? 64 : 128,
@@ -1330,7 +1363,7 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
       onExit: code => { engineExited = true; M?.disposeRuntime?.(); if (releaseGameSlot) { releaseGameSlot(); releaseGameSlot = null; } { const fatal = globalThis.__rxcFatal || ''; const why = /out of memory/i.test(fatal) ? ': it ran out of memory' : fatal ? ': ' + fatal.slice(0, 160) : ''; modStatus(code ? `The game stopped (${code})${why}.` : 'The game has closed.'); } $('mod-restart').textContent = 'Restart game'; $('mod-restart').hidden = false; if (globalThis.__rxcFatalLog) { const text = crashText(); crashShow(text); $('mod-crash').hidden = false; $('mod-crash').onclick = () => { const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' })); link.download = 'gd-crash-details.txt'; document.body.appendChild(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(link.href), 1000); }; } },
       // One cooperative guest execution thread; query parameters cannot enable host workers.
       gameBase: q.get('base') || GAME_BASE,
-      preRun: [m => { m.ENV.GD_PORT_SCREEN = res.join('x'); Object.assign(m.ENV, PORT_ENV); m.ENV.GD_PORT_DEFER_DLLS = [PORT_ENV.GD_PORT_DEFER_DLLS, ...(runtime.defer_dlls || [])].join(','); for (const [k, v] of q) if (k.startsWith('GD_PORT_')) m.ENV[k] = v; m.ENV.GD_PORT_MT = '0'; }],
+      preRun: [m => { m.ENV.GD_PORT_SCREEN = res.join('x'); Object.assign(m.ENV, PORT_ENV); m.ENV.GD_PORT_DEFER_DLLS = [PORT_ENV.GD_PORT_DEFER_DLLS, ...(runtime.defer_dlls || [])].join(','); if(diagnosticProfile==='native'){delete m.ENV.GD_PORT_GD_UNCAPPED;delete m.ENV.GD_PORT_GD_MONITOR_RES;} for (const [k, v] of q) if (k.startsWith('GD_PORT_')) m.ENV[k] = v; m.ENV.GD_PORT_MT = '0'; m.gdTimingOverrides={uncapped:m.ENV.GD_PORT_GD_UNCAPPED??null,monitorRes:m.ENV.GD_PORT_GD_MONITOR_RES??null}; }],
       print: s => { console.log(s); if (globalThis.__rxcSink) globalThis.__rxcSink.push(s); },
       printErr: s => { console.error(s); if (globalThis.__rxcSink) globalThis.__rxcSink.push(s); if (!globalThis.__rxcFatal && /^(FATAL|TRAP|MISSING IMPORT|UNIMPLEMENTED|DEADLOCK|guest out of memory)/.test(s)) { globalThis.__rxcFatal = s; globalThis.__rxcFatalLog = []; } if (globalThis.__rxcFatalLog && globalThis.__rxcFatalLog.length < 600) { globalThis.__rxcFatalLog.push(s); crashSave(); } },
       onDownloadProgress: (loaded, total) => {
@@ -1355,10 +1388,11 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
         const now = performance.now();
         for (const at of pendingInputs) bounded(submissionSamples, now-at);
         pendingInputs.length = 0;
+        if(edgePending.length){bounded(edgeBatches,edgePending.length);for(const at of edgePending)bounded(edgeToFrame,now-at);edgePending.length=0;}
       }});
       const sampleRAF = now => {
         if (M.runtimeDisposed || engineExited) return;
-        if (document.hidden || !M.__presented) { lastRAF = 0; pendingInputs.length = 0; }
+        if (document.hidden || !M.__presented) { lastRAF = 0; pendingInputs.length = edgePending.length = 0; }
         else { if (lastRAF) bounded(rafSamples, now-lastRAF); lastRAF = now; }
         requestAnimationFrame(sampleRAF);
       };
@@ -1384,7 +1418,7 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
       await migrateGDSaves();
       await configureGDMemorySettings();
       await applyGDPortPolicy();
-      if (await gdServerReady) await reconcileSavedMods().catch(error => console.warn('[mods] installed mods were not checked:', error.message || error));
+      if (diagnosticProfile!=='clean' && await gdServerReady) await reconcileSavedMods().catch(error => console.warn('[mods] installed mods were not checked:', error.message || error));
       await startAudio(M); // Sound resumes on a normal game interaction if autoplay is blocked.
       await loadRuntime();
       GD_Port(M).catch(e => { if (M.runtimeDisposed) return; status('Failed to start: ' + e); console.error(String(e && e.stack || e)); if (globalThis.__rxcSink) globalThis.__rxcSink.push('[web] main thread crashed: ' + (e && e.stack ? e.stack : e)); });
