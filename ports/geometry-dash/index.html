@@ -166,6 +166,8 @@ const GD_FILES = ["https://cdn.jsdelivr.net/gh/web-ports/geometry-dash@eeb12c1d2
   <label for="gd-quality">render quality:</label> <select id="gd-quality"><option value="auto">auto (recommended)</option><option value="performance">performance (540p)</option><option value="balanced">balanced (720p)</option><option value="high">high (1080p)</option><option value="native">native resolution</option></select><button id="gd-quality-apply">apply &amp; restart</button><small>Lower resolution reduces graphics load. Save your progress before restarting.</small>
   <p><button id="gd-diagnostics">copy performance report</button></p>
   <small>Copy a report immediately after a level that feels unresponsive.</small>
+  <p><button id="gd-reset-diagnostics">reset measurements</button><button id="gd-local-assets">prepare local assets &amp; restart</button><button id="gd-stream-assets">stream assets &amp; restart</button></p>
+  <small>Local mode downloads about 316 MiB of game assets (thousands of requests). Progress and saves are separate.</small>
   <p id="offline-status" role="status">Not saved for offline play.</p>
   <button id="offline-save">Save for offline play</button><button id="offline-remove" hidden>Remove offline copy</button>
   <div id="touch-tools" hidden><button id="fullscreen-btn">Full screen</button><button id="arrows-btn" aria-pressed="false">Show left/right buttons</button></div>
@@ -211,43 +213,13 @@ async function tuneGDRuntime(code, mode = 'safe') {
     .replace('requestAnimationFrame(go);', 'frameRequest = requestAnimationFrame(go);')
     .replace('setTimeout(go, 100);', 'timeout = setTimeout(go, 100);'));
   status.changes.push('cancel-redundant-frame-watchdog');
-  // The pinned distribution has no preload.json. Warm core game graphics
-  // in the engine's own block cache, before the guest starts reading them.
-  const preloadAnchor = '    RXC.loadPreload();';
-  if (code.split(preloadAnchor).length === 2 && !new URLSearchParams(location.search).has('nopreload')) {
-    const warm = `    RXC.capCache();
-    const warmLimit = Math.min(48 * 1048576, Math.floor(RXC.cacheLimit / 2));
-    const warmBlocks = [];
-    let warmBytes = 0;
-    const warmFiles = Object.keys(RXC.manifest).filter(rel => {
-      const name = rel.split(/[/\\\\]/).pop().toLowerCase();
-      return /^(gj_gamesheet[^.]*|gj_button_[^.]*)\\.(png|plist)$/.test(name);
-    }).sort((a,b) => {
-      const rank = s => /editor|temp/i.test(s) ? 2 : /-uhd/i.test(s) ? 1 : 0;
-      return rank(a)-rank(b) || a.localeCompare(b);
-    });
-    for (const rel of warmFiles) {
-      const size = RXC.manifest[rel];
-      if (!Number.isFinite(size) || size <= 0 || warmBytes + size > warmLimit) continue;
-      warmBytes += size;
-      for (let b=0; b<Math.ceil(size/RXC.BLOCK); b++) warmBlocks.push([rel,b]);
-    }
-    let warmIndex=0, warmDone=0, warmStop=false, warmTimer;
-    Module["assetWarmup"]={plannedBytes:warmBytes,plannedBlocks:warmBlocks.length,completedBlocks:0,timedOut:false};
-    if (warmBlocks.length) {
-      const worker = async () => {
-        while (!warmStop && warmIndex < warmBlocks.length) {
-          const [rel,b] = warmBlocks[warmIndex++];
-          try { await RXC.fetchBlock(rel,b,true); Module["assetWarmup"].completedBlocks=++warmDone; } catch (_) {}
-        }
-      };
-      RXC.status("Preloading core graphics...");
-      await Promise.race([Promise.all(Array.from({length:6},worker)),new Promise(resolve => {warmTimer=setTimeout(()=>{warmStop=true;Module["assetWarmup"].timedOut=true;resolve();},15000);})]);
-      clearTimeout(warmTimer);
-    }
-    RXC.loadPreload();`;
-    code=code.replace(preloadAnchor,warm);
-    status.changes.push('bounded-core-graphics-warmup');
+  // Instrument asynchronous file reads and optionally prepare local storage.
+  const manifestAnchor = '    RXC.loadPreload();';
+  const fetchAnchor = 'const r = await fetch(url, RXC.chunked ? {';
+  if (code.split(manifestAnchor).length === 2 && code.split(fetchAnchor).length === 2) {
+    code=code.replace(manifestAnchor,()=>"    const assetMode=new URLSearchParams(location.search).get(\"assets\")||\"stream\";\n    const trace={mode:assetMode,pending:0,reads:0,waitMs:0,recent:[],files:Object.create(null),local:null};\n    Module[\"assetTrace\"]=trace;\n    for(const name of [\"readRange\",\"readRangeInto\"]){\n      const original=RXC[name];\n      RXC[name]=function(rel,off,n,...rest){\n        const at=performance.now(),result=original.call(this,rel,off,n,...rest);\n        if(!(result instanceof Promise))return result;\n        trace.pending++;\n        const finish=failed=>{\n          const ms=Math.round((performance.now()-at)*10)/10;\n          trace.pending--;trace.reads++;trace.waitMs+=ms;\n          const stats=trace.files[rel]||(trace.files[rel]={count:0,ms:0,max:0});\n          stats.count++;stats.ms+=ms;stats.max=Math.max(stats.max,ms);\n          trace.recent.push({file:rel,offset:off,bytes:n,at:Math.round(at),ms,failed});\n          if(trace.recent.length>80)trace.recent.shift();\n        };\n        result.then(()=>finish(false),()=>finish(true));\n        return result;\n      };\n    }\n    if((assetMode===\"local\"||assetMode===\"recorded\")&&RXC.chunked&&globalThis.caches){\n      try{\n        const base=new URL(RXC.base||\".\",document.baseURI).href;\n        const cache=await caches.open(\"gd-assets-v2:\"+base+\":\"+String(Module[\"runtimeRevision\"]||\"pinned\"));\n        const assetURL=(rel,b)=>new URL(RXC.base+\"game/\"+rel.split(String.fromCharCode(92)).map(encodeURIComponent).join(\"/\")+\".\"+b+(RXC.vers&&RXC.vers[rel]?\"?v=\"+RXC.vers[rel]:\"\"),document.baseURI).href;\n        const local=trace.local={hits:0,misses:0,stored:0,errors:0,planned:0,done:0,bytes:0,complete:false};\n        RXC.localAssetFetch=async(url,options={})=>{\n          const key=new URL(url,document.baseURI).href;\n          if(options.cache!==\"no-store\"){\n            const hit=await cache.match(key).catch(()=>null);\n            if(hit){local.hits++;return hit;}\n          }\n          local.misses++;\n          const response=await fetch(url,options);\n          if(response.ok)cache.put(key,response.clone()).then(()=>local.stored++,()=>local.errors++);\n          return response;\n        };\n        if(assetMode===\"local\"){\n          const tasks=[];\n          for(const [rel,size] of Object.entries(RXC.manifest)){\n            if(!/^(resources|geode)[/]/i.test(rel.replaceAll(String.fromCharCode(92),\"/\"))||!Number.isFinite(size)||size<=0)continue;\n            for(let b=0;b<Math.ceil(size/RXC.BLOCK);b++)tasks.push([rel,b,Math.min(RXC.BLOCK,size-b*RXC.BLOCK)]);\n          }\n          local.planned=tasks.length;local.bytes=tasks.reduce((n,t)=>n+t[2],0);\n          let next=0,finished=0;\n          const existing=new Set((await cache.keys()).map(r=>r.url));\n          const worker=async()=>{\n            while(next<tasks.length){\n              const [rel,b,bytes]=tasks[next++],url=assetURL(rel,b);\n              try{\n                if(!existing.has(url)){\n                  const r=await fetch(url,{cache:\"default\",priority:\"low\",signal:AbortSignal.timeout(20000)});\n                  if(!r.ok)throw Error(\"HTTP \"+r.status);\n                  const data=await r.arrayBuffer();\n                  if(data.byteLength!==bytes)throw Error(\"wrong asset size\");\n                  await cache.put(url,new Response(data,{headers:{\"Content-Type\":\"application/octet-stream\"}}));\n                  local.stored++;\n                }\n                local.done++;\n              }catch(_){local.errors++;}\n              if(++finished%64===0||finished===tasks.length)RXC.status(\"Preparing local assets: \"+finished+\"/\"+local.planned+\" (\"+local.errors+\" failed)\");\n            }\n          };\n          RXC.status(\"Preparing local assets...\");\n          await Promise.all(Array.from({length:12},worker));\n          local.complete=local.done===local.planned;\n        }\n      }catch(e){trace.localError=String(e);console.warn(\"[gd-assets]\",e);}\n    }\n    RXC.loadPreload();");
+    code=code.replace(fetchAnchor,'const r = await (RXC.localAssetFetch || fetch)(url, RXC.chunked ? {');
+    status.changes.push('asset-read-tracing','optional-local-asset-cache');
   }
   // Opt-in only: shorter slices regressed CPU-throttled frame times in tests.
   // This is a maximum microtask execution slice at existing guest thread
@@ -929,7 +901,8 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
   const toggle = (el, on) => { el.style.display = (on ?? (el.style.display === 'none' || !el.style.display)) ? 'block' : 'none'; };
   // ---- input -> guest window messages
   // Sample input dispatch delays, without adding timers or delaying input.
-  const inputSamples = [], longTasks = [], submissionSamples = [], pendingInputs = [], rafSamples = [];
+  const inputSamples = [], longTasks = [], submissionSamples = [], pendingInputs = [], rafSamples = [], guestEdges = [];
+  const guestEdgeCounts = {mouseDown:0,mouseUp:0,keyDown:0,keyUp:0,unavailable:0,duringAssetWait:0};
   const detailedDiagnostics = q.get('gdDiagnostics') === '1';
   let measurementStartedAt = performance.now();
   const bounded = (a, value, limit = 1024) => { a.push(value); if (a.length > limit) a.shift(); };
@@ -943,7 +916,7 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
     if (delay >= 0 && delay < 10000) {
       inputSamples.push({type:e.type, delay:Math.round(delay*100)/100});
       if (inputSamples.length > 256) inputSamples.shift();
-      if (detailedDiagnostics && !document.hidden) bounded(pendingInputs, performance.now(), 256);
+      if (detailedDiagnostics && !document.hidden && (e.target===canvas || (e.type.startsWith('key') && e.target===document.body))) bounded(pendingInputs, performance.now(), 256);
     }
   };
   for (const type of ['pointerdown','pointerup','keydown','keyup']) addEventListener(type, recordInput, {capture:true,passive:true});
@@ -963,7 +936,9 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
     return {browser:navigator.userAgent,resolution:res,lowEnd,
       elapsedMs:performance.now()-measurementStartedAt,
       runtimeRevision:M?.runtimeRevision??null, tuning:M?.runtimeTuning??null,
-      diagnostics:detailedDiagnostics, visibility:document.visibilityState, assetWarmup:M?.assetWarmup??null,
+      diagnostics:detailedDiagnostics, visibility:document.visibilityState,
+      assetTrace: M?.assetTrace ? {...M.assetTrace,files:Object.entries(M.assetTrace.files).sort((a,b)=>b[1].ms-a[1].ms).slice(0,40).map(([file,stats])=>({file,...stats}))} : null,
+      guestInput:{counts:{...guestEdgeCounts},recent:guestEdges.slice()},
       context: (() => { try { const gl = canvas.getContext('webgl2') || canvas.getContext('webgl'); return gl?.getContextAttributes() || null; } catch (_) { return null; } })(),
       inputDispatchMs:summarize(inputSamples.map(s=>s.delay)),
       mouseEdges:{...inputEdges,held:[...gameMouseButtons]},
@@ -977,15 +952,32 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
         outputLatencyMs:ctx?.outputLatency == null ? null : ctx.outputLatency*1000}};
   };
   window.gdResetPerformanceReport = () => {
-    inputSamples.length = longTasks.length = submissionSamples.length = pendingInputs.length = rafSamples.length = 0;
+    inputSamples.length = longTasks.length = submissionSamples.length = pendingInputs.length = rafSamples.length = guestEdges.length = 0;
+    for(const k of Object.keys(guestEdgeCounts))guestEdgeCounts[k]=0;
+    if(M?.assetTrace&&!M.assetTrace.pending){M.assetTrace.recent.length=0;M.assetTrace.files=Object.create(null);M.assetTrace.reads=M.assetTrace.waitMs=0;}
     measurementStartedAt = performance.now(); M?.perf?.(true);
   };
+  $('gd-reset-diagnostics').addEventListener('click',()=>{window.gdResetPerformanceReport();$('gd-reset-diagnostics').textContent='measurements reset';});
+  const switchAssetMode = mode => {if(!confirm('Save your progress before restarting. Restart now?'))return;requestSave(true);const u=new URL(location.href);u.searchParams.set('assets',mode);location.href=u.href;};
+  $('gd-local-assets').addEventListener('click',()=>switchAssetMode('local'));
+  $('gd-stream-assets').addEventListener('click',()=>switchAssetMode('stream'));
   $('gd-diagnostics').addEventListener('click', async () => {
     const report = window.gdPerformanceReport();
     try { await navigator.clipboard.writeText(JSON.stringify(report,null,2)); $('gd-diagnostics').textContent='report copied'; }
     catch (_) { const link=document.createElement('a'); const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'})); link.href=url;link.download='gd-performance.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000); }
   });
-  const ev = (name, ...a) => { if (M && M['_' + name]) M['_' + name](...a); };
+  const ev = (name, ...a) => {
+    const edge=name==='rxc_ev_mouse'&&(a[0]===1||a[0]===2)?(a[0]===1?'mouseDown':'mouseUp'):name==='rxc_ev_key'&&(a[0]===0||a[0]===1)?(a[0]?'keyDown':'keyUp'):null;
+    if (!M || typeof M['_'+name]!=='function') {if(edge)guestEdgeCounts.unavailable++;return;}
+    const at=edge?performance.now():0;
+    M['_'+name](...a);
+    if(edge){
+      guestEdgeCounts[edge]++;
+      const pending=M.assetTrace?.pending||0;
+      if(pending)guestEdgeCounts.duringAssetWait++;
+      if(detailedDiagnostics)bounded(guestEdges,{edge,code:edge.startsWith('key')?a[1]:a[3],at:Math.round(at*10)/10,callMs:Math.round((performance.now()-at)*100)/100,pendingReads:pending,sinceFrameMs:M.__lastPresent?Math.round(at-M.__lastPresent):null},256);
+    }
+  };
   const locked = () => document.pointerLockElement === canvas;
   const pos = e => { const r = canvas.getBoundingClientRect(), cw = (M && M.canvasW) || canvas.width, ch = (M && M.canvasH) || canvas.height; return [Math.round((e.clientX - r.left) * cw / r.width), Math.round((e.clientY - r.top) * ch / r.height)]; };
   // ---- touch devices: a touch is the left mouse button. Another finger while one is down is a new press, as on GD
@@ -1230,9 +1222,10 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
       // Latency is what waits in this queue. target is the fill playback starts at: a gap raises it, calm half-seconds
       // lower it again, and a steady surplus above it (the window's minimum fill) is dropped, so a stall while loading
       // does not delay every later sound.
-      this.target = sampleRate * 0.035; this.floor = sampleRate * 0.025; this.win = 1e9; this.calm = true; this.wk = 0;
+      this.target = sampleRate * 0.035; this.floor = sampleRate * 0.025; this.silent = 0; this.win = 1e9; this.calm = true; this.wk = 0;
       this.st = { starve: 0, gaps: 0, drop: 0, trim: 0, qmin: 1e9, qmax: 0 };
-      this.port.onmessage = e => { if (e.data && e.data.reset) { this.q = []; this.off = this.queued = 0; this.play = this.began = false; this.target = sampleRate * 0.035; this.win = 1e9; this.calm = true; this.gain = 0; this.l = this.r = 0; return; }
+      this.port.onmessage = e => { if (e.data && e.data.reset) { this.q = []; this.off = this.queued = 0; this.play = this.began = false; this.silent=0; this.target = sampleRate * 0.035; this.win = 1e9; this.calm = true; this.gain = 0; this.l = this.r = 0; return; }
+        if (!this.play && this.silent > sampleRate * 0.12) { this.target = sampleRate * 0.035; this.silent = 0; }
         this.q.push(e.data); this.queued += e.data.length / 2;
         if (this.queued > sampleRate * 0.20) { while (this.q.length > 1) { const f = this.q[0].length / 2 - this.off; if (this.queued - f < Math.max(sampleRate * 0.075, this.target)) break; this.q.shift(); this.queued -= f; this.st.drop += f; this.off = 0; } this.gain = 0; } }; }
     process(inputs, outputs) { const out = outputs[0], L = out[0], R = out[1] || out[0], n = L.length; let i = 0;
@@ -1242,7 +1235,7 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
           for (let k = 0; k < take; k++) { const g = this.gain; L[i + k] = b[(this.off + k) * 2] * g; R[i + k] = b[(this.off + k) * 2 + 1] * g; if (g < 1) this.gain = Math.min(1, g + 1 / 128); }
           i += take; this.off += take; this.queued -= take; if (this.off >= frames) { this.q.shift(); this.off = 0; } }
         if (i) { this.l = L[i - 1]; this.r = R[i - 1]; }
-        if (i < n) { this.play = false; this.target = Math.min(sampleRate * 0.20, this.target + sampleRate * 0.025); this.st.gaps++; this.calm = false; }
+        if (i < n) { this.play = false; this.target = Math.min(sampleRate * 0.12, this.target + sampleRate * 0.015); this.st.gaps++; this.calm = false; }
         else if (this.queued < this.win) this.win = this.queued;
       }
       if (++this.wk >= 188) {                                     // every ~0.5 s of 128-frame quanta
@@ -1255,7 +1248,7 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
         }
         this.win = 1e9; this.calm = true;
       }
-      if (i < n && this.began) this.st.starve += n - i;
+      if (i < n && this.began) { this.st.starve += n - i; this.silent += n-i; } else if(i===n) this.silent=0;
       for (; i < n; i++) { this.l *= 0.9; this.r *= 0.9; L[i] = this.l; R[i] = this.r; }
       if (this.queued < this.st.qmin) this.st.qmin = this.queued; if (this.queued > this.st.qmax) this.st.qmax = this.queued;
       if (++this.k % 375 === 0) { this.st.targetMs = this.target * 1000 / sampleRate; this.port.postMessage({ a: this.st }); this.st = { starve: 0, gaps: 0, drop: 0, trim: 0, qmin: 1e9, qmax: 0 }; }
@@ -1330,7 +1323,7 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
       databaseName: 'gd_port_v6',
       canvas, arguments: [launchArgs()], // Pacing follows GD's own Vertical Sync setting (wglSwapIntervalEXT) unless low-end: see library.js
       yieldMode: lowEnd ? 'auto' : undefined, fpsCap: 0,
-      fileCacheMB: lowMemory ? 64 : 256,
+      fileCacheMB: lowMemory ? 64 : 128,
       pauseWorkPending: () => !!(M && M._rxc_gd_save_pending && M._rxc_gd_save_pending()),
       extraPersistentRoots: ['C:\\game\\geode'],
       onFileCommitted: committedFile,
