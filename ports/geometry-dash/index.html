@@ -233,9 +233,15 @@ async function tuneGDRuntime(code, mode = 'safe') {
   // This is a maximum microtask execution slice at existing guest thread
   // switches, NOT a sleep or a frame interval. MessageChannel resumes immediately
   // after giving browser input a task turn. No FPS cap or simulation change.
-  if (mode === 'short-slices') {
-    code = code.replaceAll(boundary, 'performance.now() - RXCT.lastMacro > 4');
-    status.budgetMs = 4; status.changes.push('experimental-short-slices');
+  if (mode === 'short-slices' || mode === 'balanced-slices') {
+    const budget=mode==='short-slices'?4:8;
+    code = code.replaceAll(boundary, 'performance.now() - RXCT.lastMacro > '+budget);
+    status.budgetMs=budget;status.changes.push('experimental-'+budget+'ms-slices');
+  }
+  const iconAnchor="    const size = RXC.manifest[rel], start = b * RXC.BLOCK, end = Math.min(size, start + RXC.BLOCK) - 1;\n    RXC.cnt.fetches++;";
+  if(code.split(iconAnchor).length===2){
+    code=code.replace(iconAnchor,()=>"    // When a demanded icon texture or atlas is missing, its companion is\n    // often read immediately after it. Limit speculation to two tiny blocks.\n    if (!prefetch && Module[\"gdIconPairs\"] && RXC.chunked && b === 0 && /^resources\\\\icons\\\\/i.test(rel) && /\\.(png|plist)$/i.test(rel)) {\n      const companion = rel.replace(/\\.(png|plist)$/i, (_,ext)=>ext.toLowerCase()===\"png\"?\".plist\":\".png\");\n      const size = RXC.manifest[companion], key = companion+\"#0\";\n      const stats=Module[\"gdIconPairStats\"]||(Module[\"gdIconPairStats\"]={started:0,completed:0,failed:0,active:0});\n      if (size>0 && size<=131072 && !RXC.cache.has(key) && stats.active<2 && stats.started<100) {\n        stats.started++; stats.active++;\n        const url=RXC.base+\"game/\"+companion.split(String.fromCharCode(92)).map(encodeURIComponent).join(\"/\")+\".0\"+(RXC.vers&&RXC.vers[companion]?\"?v=\"+RXC.vers[companion]:\"\");\n        // Populate the browser cache only; never put a speculative promise\n        // into the engine cache where a demand read would be forced to wait.\n        fetch(url,{cache:\"default\",priority:\"low\",signal:AbortSignal.timeout(2500)})\n          .then(async r=>{if(!r.ok)throw Error(\"HTTP \"+r.status);const bytes=await r.arrayBuffer();if(bytes.byteLength!==size)throw Error(\"wrong size\");stats.completed++;if(!RXC.disposed&&!RXC.cache.has(key)){const data=new Uint8Array(bytes);RXC.cache.set(key,data);RXC.cacheBytes+=data.length;if(RXC.cacheBytes>RXC.cacheLimit)RXC.evict();}})\n          .catch(()=>stats.failed++).finally(()=>stats.active--);\n      }\n    }\n"+iconAnchor);
+    status.changes.push('optional-icon-companion-prefetch');
   }
   return { code, status: { ...status, applied: true, sha256: hash } };
 }
@@ -952,7 +958,7 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
       diagnostics:detailedDiagnostics, visibility:document.visibilityState,
       assetTrace: M?.assetTrace ? {...M.assetTrace,files:Object.entries(M.assetTrace.files).sort((a,b)=>b[1].ms-a[1].ms).slice(0,40).map(([file,stats])=>({file,...stats}))} : null,
       profile:{name:diagnosticProfile,directInput,requestedArgs:launchArgs(),timingOverrides:M?.gdTimingOverrides??null},
-      guestTiming:M?.gdTimingState??null, suspensions:M?.runtimeSuspensions?.()??null,
+      guestTiming:M?.gdTimingState??null, suspensions:M?.runtimeSuspensions?.()??null, iconPairs:M?.gdIconPairStats??null,
       guestInput:{counts:{...guestEdgeCounts},recent:guestEdges.slice(),forwardToFrameMs:summarize(edgeToFrame),edgesPerFrame:summarize(edgeBatches),pending:edgePending.length},
       context: (() => { try { const gl = canvas.getContext('webgl2') || canvas.getContext('webgl'); return gl?.getContextAttributes() || null; } catch (_) { return null; } })(),
       inputDispatchMs:summarize(inputSamples.map(s=>s.delay)),
@@ -1353,7 +1359,7 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
     status('Loading engine...'); bar.parentElement.classList.add('indeterminate');
     const t0 = performance.now();
     M = {
-      databaseName: 'gd_port_v6', __gdDetailed:detailedDiagnostics,
+      databaseName: 'gd_port_v6', __gdDetailed:detailedDiagnostics, gdIconPairs:q.get('iconPairs')==='1',
       canvas, arguments: [launchArgs()], // Pacing follows GD's own Vertical Sync setting (wglSwapIntervalEXT) unless low-end: see library.js
       yieldMode: lowEnd ? 'auto' : undefined, fpsCap: 0,
       fileCacheMB: lowMemory ? 64 : 128,
