@@ -19,5 +19,12 @@
     "description": "browser port with geode 6 and a hosted online relay",
     "status": "unstable",
     "scramjet": false
+  },
+{
+    "title": "Minecraft 26.3",
+    "href": "https://incariclient.org/horizon-26-3-beta/",
+    "description": "rust version for performance. identical to actual game",
+    "status": "unstable",
+    "scramjet": true
   }
 ]
