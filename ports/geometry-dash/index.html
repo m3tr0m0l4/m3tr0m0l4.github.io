@@ -224,7 +224,7 @@ async function tuneGDRuntime(code, mode = 'safe') {
     status.changes.push('asset-read-tracing','optional-local-asset-cache');
   }
   // Exact pinned-runtime probes: do not modify clocks, physics or scheduling.
-  const timingEdits=[["function _rxc_js_now() {\n  return performance.now() - RXC.pausedMs;\n}","function _rxc_js_now() {\n  const now=performance.now(); const edge=Module.__gdInputEdge;\n  if(edge){edge.clockReads++;edge.lastClock=now-RXC.pausedMs;}\n  return now-RXC.pausedMs;\n}"],["  RXC.guestVsync = !!on;","  RXC.guestVsync = !!on;\n  Module.gdTimingState.guestVsync=!!on;"],["  const work = now - st.fstart;","  Module.gdTimingState.yieldMode=mode;\n  const work = now - st.fstart;"],["  Module['runtimeSuspensions'] = () => ({ disposed, pending: pending.size, cancelled, settled });","  Module['runtimeSuspensions'] = () => ({ disposed, pending: pending.size, cancelled, settled });\n  const timing=Module.gdTimingState={guestVsync:null,yieldMode:null,waits:Object.create(null),recentWaits:[],audio:{packets:0,frames:0,maxGapMs:0,gapsOver40ms:0,lastAt:null}};\n  Module.gdResetTiming=()=>{timing.waits=Object.create(null);timing.recentWaits.length=0;timing.audio={packets:0,frames:0,maxGapMs:0,gapsOver40ms:0,lastAt:null};};\n  const diagnostics=new URLSearchParams(location.search).get('gdDiagnostics')==='1';"],["        return new Promise((resolve, reject) => {\n          let active = true;","        const measure=diagnostics && !/thread_switch|yield|sleep/.test(name);\n        const at=measure?performance.now():0;\n        const finish=()=>{if(!measure)return;const ms=performance.now()-at;const w=timing.waits[name]||(timing.waits[name]={count:0,totalMs:0,maxMs:0});w.count++;w.totalMs+=ms;w.maxMs=Math.max(w.maxMs,ms);if(ms>=20){timing.recentWaits.push({name,at,ms});if(timing.recentWaits.length>80)timing.recentWaits.shift();}};\n        return new Promise((resolve, reject) => {\n          let active = true;"],["            ++settled; resolve(value);","            ++settled; finish(); resolve(value);"],["            ++settled; reject(error);","            ++settled; finish(); reject(error);"],["  if (!RXCA.node) return;\n  const o = ptr >>> 2;","  if (!RXCA.node) return;\n  if(Module.__gdDetailed){const a=Module.gdTimingState.audio,now=performance.now();if(a.lastAt!==null){const gap=now-a.lastAt;a.maxGapMs=Math.max(a.maxGapMs,gap);if(gap>40)a.gapsOver40ms++;}a.lastAt=now;a.packets++;a.frames+=frames;}\n  const o = ptr >>> 2;"]];
+  const timingEdits=[["function _rxc_js_now() {\n  return performance.now() - RXC.pausedMs;\n}","function _rxc_js_now() {\n  const now=performance.now(); const edge=Module.__gdInputEdge;\n  if(edge){edge.clockReads++;edge.lastClock=now-RXC.pausedMs;}\n  return now-RXC.pausedMs;\n}"],["  RXC.guestVsync = !!on;","  RXC.guestVsync = !!on;\n  Module.gdTimingState.guestVsync=!!on;"],["  const work = now - st.fstart;","  Module.gdTimingState.yieldMode=mode;\n  const work = now - st.fstart;"],["  Module['runtimeSuspensions'] = () => ({ disposed, pending: pending.size, cancelled, settled });","  Module['runtimeSuspensions'] = () => ({ disposed, pending: pending.size, cancelled, settled });\n  const timing=Module.gdTimingState={guestVsync:null,yieldMode:null,waits:Object.create(null),recentWaits:[],audio:{packets:0,frames:0,maxGapMs:0,gapsOver40ms:0,lastAt:null}};\n  Module.gdResetTiming=()=>{timing.waits=Object.create(null);timing.recentWaits.length=0;timing.audio={packets:0,frames:0,maxGapMs:0,gapsOver40ms:0,lastAt:null};};\n  const diagnostics=new URLSearchParams(location.search).get('gdDiagnostics')==='1';"],["        return new Promise((resolve, reject) => {\n          let active = true;","        const measure=diagnostics && !/thread_switch|yield|sleep/.test(name);\n        const at=measure?performance.now():0;\n        const finish=measure?()=>{const ms=performance.now()-at;const w=timing.waits[name]||(timing.waits[name]={count:0,totalMs:0,maxMs:0});w.count++;w.totalMs+=ms;w.maxMs=Math.max(w.maxMs,ms);if(ms>=20){timing.recentWaits.push({name,at,ms});if(timing.recentWaits.length>80)timing.recentWaits.shift();}}:null;\n        return new Promise((resolve, reject) => {\n          let active = true;"],["            ++settled; resolve(value);","            ++settled; if(finish)finish(); resolve(value);"],["            ++settled; reject(error);","            ++settled; if(finish)finish(); reject(error);"],["  if (!RXCA.node) return;\n  const o = ptr >>> 2;","  if (!RXCA.node) return;\n  if(Module.__gdDetailed){const a=Module.gdTimingState.audio,now=performance.now();if(a.lastAt!==null){const gap=now-a.lastAt;a.maxGapMs=Math.max(a.maxGapMs,gap);if(gap>40)a.gapsOver40ms++;}a.lastAt=now;a.packets++;a.frames+=frames;}\n  const o = ptr >>> 2;"]];
   if(timingEdits.every(([a])=>code.split(a).length===2)){
     for(const [a,z] of timingEdits)code=code.replace(a,()=>z);
     status.changes.push('guest-clock-and-suspension-probes');
@@ -237,6 +237,11 @@ async function tuneGDRuntime(code, mode = 'safe') {
     const budget=mode==='short-slices'?4:8;
     code = code.replaceAll(boundary, 'performance.now() - RXCT.lastMacro > '+budget);
     status.budgetMs=budget;status.changes.push('experimental-'+budget+'ms-slices');
+  }
+  const handoffEdits=[["    RXCT.q.push(fn);\n    RXCT.chan.port2.postMessage(0);","    const first=RXCT.q.length===0;\n    RXCT.q.push(fn);\n    if(!Module[\"gdTaskPump\"]){RXCT.chan.port2.postMessage(0);return;}\n    if(!first)return;\n    const stats=Module[\"gdTaskPumpStats\"]||(Module[\"gdTaskPumpStats\"]={posted:0,batches:0,maxDelayMs:0,fallbacks:0});\n    const at=performance.now();stats.posted++;let ran=false;\n    const drain=()=>{ran=true;if(RXC.disposed)return;stats.batches++;stats.maxDelayMs=Math.max(stats.maxDelayMs,performance.now()-at);RXCT.chan.port1.onmessage();};\n    const fallback=()=>{if(!ran&&!RXC.disposed){stats.fallbacks++;RXCT.chan.port2.postMessage(0);}};\n    if(globalThis.scheduler?.postTask){\n      // Only cooperative thread handoffs. Display rAF and timed sleeps are untouched.\n      try{scheduler.postTask(drain,{priority:\"user-visible\"}).catch(e=>{if(ran)console.error(\"[gd-task]\",e);else fallback();});}\n      catch(e){fallback();}\n    }else{fallback();}"],["      RXC.mcq.push(() => {","      const first=RXC.mcq.length===0;\n      RXC.mcq.push(() => {"],["      RXC.mc.port2.postMessage(0);","      if(!Module[\"gdTaskPump\"]||first)RXC.mc.port2.postMessage(0);"]];
+  if(handoffEdits.every(([a])=>code.split(a).length===2)){
+    for(const [a,z] of handoffEdits)code=code.replace(a,()=>z);
+    status.changes.push('optional-coalesced-task-handoffs');
   }
   const iconAnchor="    const size = RXC.manifest[rel], start = b * RXC.BLOCK, end = Math.min(size, start + RXC.BLOCK) - 1;\n    RXC.cnt.fetches++;";
   if(code.split(iconAnchor).length===2){
@@ -593,7 +598,7 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
   for (const level of ['log', 'info', 'warn', 'error', 'debug']) {
     const original = console[level].bind(console);
     console[level] = (...args) => {
-      appendStartupLog('[' + level + '] ' + args.map(v => v instanceof Error ? v.stack || String(v) : String(v)).join(' '));
+      if(startupLogActive)appendStartupLog('[' + level + '] ' + args.map(v => v instanceof Error ? v.stack || String(v) : String(v)).join(' '));
       original(...args);
     };
   }
@@ -958,7 +963,7 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
       diagnostics:detailedDiagnostics, visibility:document.visibilityState,
       assetTrace: M?.assetTrace ? {...M.assetTrace,files:Object.entries(M.assetTrace.files).sort((a,b)=>b[1].ms-a[1].ms).slice(0,40).map(([file,stats])=>({file,...stats}))} : null,
       profile:{name:diagnosticProfile,directInput,requestedArgs:launchArgs(),timingOverrides:M?.gdTimingOverrides??null},
-      guestTiming:M?.gdTimingState??null, suspensions:M?.runtimeSuspensions?.()??null, iconPairs:M?.gdIconPairStats??null,
+      guestTiming:M?.gdTimingState??null, suspensions:M?.runtimeSuspensions?.()??null, iconPairs:M?.gdIconPairStats??null, taskPump:M?.gdTaskPumpStats??null,
       guestInput:{counts:{...guestEdgeCounts},recent:guestEdges.slice(),forwardToFrameMs:summarize(edgeToFrame),edgesPerFrame:summarize(edgeBatches),pending:edgePending.length},
       context: (() => { try { const gl = canvas.getContext('webgl2') || canvas.getContext('webgl'); return gl?.getContextAttributes() || null; } catch (_) { return null; } })(),
       inputDispatchMs:summarize(inputSamples.map(s=>s.delay)),
@@ -1359,7 +1364,7 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
     status('Loading engine...'); bar.parentElement.classList.add('indeterminate');
     const t0 = performance.now();
     M = {
-      databaseName: 'gd_port_v6', __gdDetailed:detailedDiagnostics, gdIconPairs:q.get('iconPairs')==='1',
+      databaseName: 'gd_port_v6', __gdDetailed:detailedDiagnostics, gdIconPairs:q.get('iconPairs')==='1', gdTaskPump:q.get('taskPump')==='1',
       canvas, arguments: [launchArgs()], // Pacing follows GD's own Vertical Sync setting (wglSwapIntervalEXT) unless low-end: see library.js
       yieldMode: lowEnd ? 'auto' : undefined, fpsCap: 0,
       fileCacheMB: lowMemory ? 64 : 128,
