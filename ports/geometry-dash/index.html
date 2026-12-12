@@ -168,7 +168,7 @@ const GD_FILES = ["https://cdn.jsdelivr.net/gh/web-ports/geometry-dash@eeb12c1d2
   <small>Copy a report immediately after a level that feels unresponsive.</small>
   <p><button id="gd-reset-diagnostics">reset measurements</button><button id="gd-local-assets">prepare local assets &amp; restart</button><button id="gd-stream-assets">stream assets &amp; restart</button></p>
   <small>Local mode downloads about 316 MiB of game assets (thousands of requests). Progress and saves are separate.</small>
-  <p><label for="gd-profile">test profile:</label> <select id="gd-profile"><option value="normal">normal</option><option value="clean">Geode safe mode</option><option value="native">native timing (experimental)</option></select><label><input type="checkbox" id="gd-direct-input"> direct gameplay keys</label><button id="gd-profile-apply">apply &amp; restart</button></p>
+  <p><label for="gd-profile">test profile:</label> <select id="gd-profile"><option value="native">native timing (default)</option><option value="clean">Geode safe mode (native timing)</option><option value="normal">legacy timing (fallback)</option></select><label><input type="checkbox" id="gd-direct-input"> direct gameplay keys</label><button id="gd-profile-apply">apply &amp; restart</button></p>
   <small>Safe mode uses Geode's launch flag without uninstalling mods. Native timing removes the port's two timing overrides. Direct keys bypass the clipboard queue and auto-repeat.</small>
   <p id="offline-status" role="status">Not saved for offline play.</p>
   <button id="offline-save">Save for offline play</button><button id="offline-remove" hidden>Remove offline copy</button>
@@ -901,7 +901,7 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
   const vh = CSS.supports('height', '100dvh') ? '100dvh' : '100vh';   // the visible height, without mobile browser bars
   canvas.style.width = `min(100vw, calc(${vh} * ${aspect}))`;
   canvas.style.height = `min(${vh}, calc(100vw / ${aspect}))`;
-  const diagnosticProfile = ['normal','clean','native'].includes(q.get('profile'))?q.get('profile'):'normal';
+  const diagnosticProfile = ['normal','clean','native'].includes(q.get('profile'))?q.get('profile'):'native';
   const directInput=q.get('input')==='direct';
   const launchArgs = () => {
     const base = (q.get('args')||'')+(diagnosticProfile==='clean'?' --geode:safe-mode':'');
@@ -1363,7 +1363,7 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
       onExit: code => { engineExited = true; M?.disposeRuntime?.(); if (releaseGameSlot) { releaseGameSlot(); releaseGameSlot = null; } { const fatal = globalThis.__rxcFatal || ''; const why = /out of memory/i.test(fatal) ? ': it ran out of memory' : fatal ? ': ' + fatal.slice(0, 160) : ''; modStatus(code ? `The game stopped (${code})${why}.` : 'The game has closed.'); } $('mod-restart').textContent = 'Restart game'; $('mod-restart').hidden = false; if (globalThis.__rxcFatalLog) { const text = crashText(); crashShow(text); $('mod-crash').hidden = false; $('mod-crash').onclick = () => { const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' })); link.download = 'gd-crash-details.txt'; document.body.appendChild(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(link.href), 1000); }; } },
       // One cooperative guest execution thread; query parameters cannot enable host workers.
       gameBase: q.get('base') || GAME_BASE,
-      preRun: [m => { m.ENV.GD_PORT_SCREEN = res.join('x'); Object.assign(m.ENV, PORT_ENV); m.ENV.GD_PORT_DEFER_DLLS = [PORT_ENV.GD_PORT_DEFER_DLLS, ...(runtime.defer_dlls || [])].join(','); if(diagnosticProfile==='native'){delete m.ENV.GD_PORT_GD_UNCAPPED;delete m.ENV.GD_PORT_GD_MONITOR_RES;} for (const [k, v] of q) if (k.startsWith('GD_PORT_')) m.ENV[k] = v; m.ENV.GD_PORT_MT = '0'; m.gdTimingOverrides={uncapped:m.ENV.GD_PORT_GD_UNCAPPED??null,monitorRes:m.ENV.GD_PORT_GD_MONITOR_RES??null}; }],
+      preRun: [m => { m.ENV.GD_PORT_SCREEN = res.join('x'); Object.assign(m.ENV, PORT_ENV); m.ENV.GD_PORT_DEFER_DLLS = [PORT_ENV.GD_PORT_DEFER_DLLS, ...(runtime.defer_dlls || [])].join(','); if(diagnosticProfile!=='normal'){delete m.ENV.GD_PORT_GD_UNCAPPED;delete m.ENV.GD_PORT_GD_MONITOR_RES;} for (const [k, v] of q) if (k.startsWith('GD_PORT_')) m.ENV[k] = v; m.ENV.GD_PORT_MT = '0'; m.gdTimingOverrides={uncapped:m.ENV.GD_PORT_GD_UNCAPPED??null,monitorRes:m.ENV.GD_PORT_GD_MONITOR_RES??null}; }],
       print: s => { console.log(s); if (globalThis.__rxcSink) globalThis.__rxcSink.push(s); },
       printErr: s => { console.error(s); if (globalThis.__rxcSink) globalThis.__rxcSink.push(s); if (!globalThis.__rxcFatal && /^(FATAL|TRAP|MISSING IMPORT|UNIMPLEMENTED|DEADLOCK|guest out of memory)/.test(s)) { globalThis.__rxcFatal = s; globalThis.__rxcFatalLog = []; } if (globalThis.__rxcFatalLog && globalThis.__rxcFatalLog.length < 600) { globalThis.__rxcFatalLog.push(s); crashSave(); } },
       onDownloadProgress: (loaded, total) => {
