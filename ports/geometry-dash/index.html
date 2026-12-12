@@ -922,12 +922,13 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
   window.gdPerformanceReport = () => {
     const frames = M?.perf?.() || null;
     const ctx = M?.audioContext;
-    return {browser:navigator.userAgent,resolution:res,lowEnd,latencyMode,
+    return {browser:navigator.userAgent,resolution:res,lowEnd,
       elapsedMs:performance.now()-measurementStartedAt,
       runtimeRevision:M?.runtimeRevision??null, tuning:M?.runtimeTuning??null,
       diagnostics:detailedDiagnostics, visibility:document.visibilityState,
       context: (() => { try { const gl = canvas.getContext('webgl2') || canvas.getContext('webgl'); return gl?.getContextAttributes() || null; } catch (_) { return null; } })(),
       inputDispatchMs:summarize(inputSamples.map(s=>s.delay)),
+      mouseEdges:{...inputEdges,held:[...gameMouseButtons]},
       // Submission is a host boundary, not proof the guest used the input or
       // the monitor displayed it. rAF measures browser opportunities, not photons.
       dispatchToNextSubmissionMs:summarize(submissionSamples),
@@ -959,7 +960,7 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
   };
   const touches = new Set(); let touchLead = null, autoFull = touchDevice;
   canvas.addEventListener('pointerdown', e => {
-    if (e.pointerType === 'mouse') return;
+    if (e.pointerType === 'mouse' || !M?.__presented || touches.has(e.pointerId)) return;
     e.preventDefault();                                   // no emulated mouse events after this touch
     selectAll = false;
     if (document.activeElement !== kbd) canvas.focus();
@@ -976,7 +977,8 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
     if (!touches.size) { const [x, y] = pos(e); ev('rxc_ev_mouse', 2, x, y, 0, 0); }
     if (autoFull && e.type === 'pointerup') { autoFull = false; fullScreen(); }
   };
-  canvas.addEventListener('pointerup', touchEnd); canvas.addEventListener('pointercancel', touchEnd);
+  addEventListener('pointerup', touchEnd, true); addEventListener('pointercancel', touchEnd, true);
+  canvas.addEventListener('lostpointercapture', touchEnd);
   $('rotate').addEventListener('click', fullScreen);
   // Text: the on-screen keyboard types into a hidden field; what changed in it becomes key presses and characters.
   // A leading '_' stays in the field, so a backspace with nothing typed still changes it.
@@ -1112,25 +1114,67 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
       if ((e.movementX || e.movementY) && M && M._rxc_raw_mouse_wanted && M._rxc_raw_mouse_wanted()) ev('rxc_ev_mouse_raw', e.movementX, e.movementY, 1);
     }
   });
-  // Track only actual game presses; menu clicks must not inject orphan releases.
+  // Preserve every button edge in order, including releases outside the canvas.
+  // Use mouse events for multi-button chords (PointerEvent down/up only fire on
+  // the first/last button). Pointer capture keeps the drag within our document.
   const gameMouseButtons = new Set();
-  canvas.addEventListener('mousedown', e => {
-    if (!M?.__presented || gameMouseButtons.has(e.button)) return;
-    if (document.activeElement !== canvas) canvas.focus({preventScroll:true});
-    selectAll = false;
+  const buttonMask = button => [1,4,2,8,16][button] || 0;
+  const inputEdges = {down:0,up:0,recovered:0};
+  const releaseMouse = (button,e,recovered=false) => {
+    if (!gameMouseButtons.delete(button)) return;
+    const [x,y] = e && !locked() ? pos(e) : [-1,-1];
+    ev('rxc_ev_mouse',2,x,y,button,0); inputEdges.up++;
+    if (recovered) inputEdges.recovered++;
+  };
+  const reconcileMouse = e => {
+    if (typeof e.buttons !== 'number') return;
+    for (const button of gameMouseButtons) {
+      const mask = buttonMask(button);
+      if (mask && !(e.buttons & mask)) releaseMouse(button,e,true);
+    }
+  };
+  canvas.addEventListener('pointerdown',e => {
+    if (e.pointerType === 'mouse' && M?.__presented && !locked()) {
+      try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+    }
+  });
+  canvas.addEventListener('mousedown',e => {
+    if (!M?.__presented || e.sourceCapabilities?.firesTouchEvents) return;
+    // A new down edge is evidence that a previous release was missed.
+    if (gameMouseButtons.has(e.button)) releaseMouse(e.button,e,true);
+    selectAll=false;
     gameMouseButtons.add(e.button);
-    const [x, y] = locked() ? [-1, -1] : pos(e);
-    ev('rxc_ev_mouse', 1, x, y, e.button, 0); e.preventDefault();
+    const [x,y] = locked() ? [-1,-1] : pos(e);
+    ev('rxc_ev_mouse',1,x,y,e.button,0); inputEdges.down++;
+    if (document.activeElement !== canvas) canvas.focus({preventScroll:true});
+    e.preventDefault();
   });
-  addEventListener('mouseup', e => {
-    if (!gameMouseButtons.delete(e.button)) return;
-    const [x, y] = locked() ? [-1, -1] : pos(e);
-    ev('rxc_ev_mouse', 2, x, y, e.button, 0);
+  addEventListener('mouseup',e => {
+    if (!e.sourceCapabilities?.firesTouchEvents) releaseMouse(e.button,e);
+  },true);
+  addEventListener('pointermove',e => {
+    if (e.pointerType === 'mouse') reconcileMouse(e);
+  },{capture:true,passive:true});
+  addEventListener('pointerup',e => {
+    if (e.pointerType === 'mouse') reconcileMouse(e);
+  },true);
+  const releaseAllMouse = () => {
+    for (const button of gameMouseButtons) releaseMouse(button,null,true);
+  };
+  canvas.addEventListener('lostpointercapture',e => {
+    if (e.pointerType === 'mouse') reconcileMouse(e);
   });
-  addEventListener('blur', () => {
-    for (const button of gameMouseButtons) ev('rxc_ev_mouse', 2, -1, -1, button, 0);
-    gameMouseButtons.clear();
-  });
+  addEventListener('pointercancel',e => {
+    if (e.pointerType === 'mouse') releaseAllMouse();
+  },true);
+  const releaseAllInputs = () => {
+    releaseAllMouse();
+    if (touches.size) ev('rxc_ev_mouse',2,-1,-1,0,0);
+    touches.clear(); touchLead=null;
+  };
+  addEventListener('blur',releaseAllInputs);
+  document.addEventListener('visibilitychange',() => {if(document.hidden) releaseAllInputs();});
+  document.addEventListener('pointerlockchange',() => {if(!locked()) releaseAllMouse();});
   canvas.addEventListener('wheel', e => { ev('rxc_ev_mouse', 3, -1, -1, 0, -Math.sign(e.deltaY) * 120); e.preventDefault(); }, { passive: false });
   canvas.addEventListener('contextmenu', e => e.preventDefault());
   addEventListener('focus', () => ev('rxc_ev_focus', 1)); addEventListener('blur', () => { ev('rxc_ev_focus', 0); requestSave(true); });
