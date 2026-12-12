@@ -211,6 +211,44 @@ async function tuneGDRuntime(code, mode = 'safe') {
     .replace('requestAnimationFrame(go);', 'frameRequest = requestAnimationFrame(go);')
     .replace('setTimeout(go, 100);', 'timeout = setTimeout(go, 100);'));
   status.changes.push('cancel-redundant-frame-watchdog');
+  // The pinned distribution has no preload.json. Warm core game graphics
+  // in the engine's own block cache, before the guest starts reading them.
+  const preloadAnchor = '    RXC.loadPreload();';
+  if (code.split(preloadAnchor).length === 2 && !new URLSearchParams(location.search).has('nopreload')) {
+    const warm = `    RXC.capCache();
+    const warmLimit = Math.min(48 * 1048576, Math.floor(RXC.cacheLimit / 2));
+    const warmBlocks = [];
+    let warmBytes = 0;
+    const warmFiles = Object.keys(RXC.manifest).filter(rel => {
+      const name = rel.split(/[/\\\\]/).pop().toLowerCase();
+      return /^(gj_gamesheet[^.]*|gj_button_[^.]*)\\.(png|plist)$/.test(name);
+    }).sort((a,b) => {
+      const rank = s => /editor|temp/i.test(s) ? 2 : /-uhd/i.test(s) ? 1 : 0;
+      return rank(a)-rank(b) || a.localeCompare(b);
+    });
+    for (const rel of warmFiles) {
+      const size = RXC.manifest[rel];
+      if (!Number.isFinite(size) || size <= 0 || warmBytes + size > warmLimit) continue;
+      warmBytes += size;
+      for (let b=0; b<Math.ceil(size/RXC.BLOCK); b++) warmBlocks.push([rel,b]);
+    }
+    let warmIndex=0, warmDone=0, warmStop=false, warmTimer;
+    Module["assetWarmup"]={plannedBytes:warmBytes,plannedBlocks:warmBlocks.length,completedBlocks:0,timedOut:false};
+    if (warmBlocks.length) {
+      const worker = async () => {
+        while (!warmStop && warmIndex < warmBlocks.length) {
+          const [rel,b] = warmBlocks[warmIndex++];
+          try { await RXC.fetchBlock(rel,b,true); Module["assetWarmup"].completedBlocks=++warmDone; } catch (_) {}
+        }
+      };
+      RXC.status("Preloading core graphics...");
+      await Promise.race([Promise.all(Array.from({length:6},worker)),new Promise(resolve => {warmTimer=setTimeout(()=>{warmStop=true;Module["assetWarmup"].timedOut=true;resolve();},15000);})]);
+      clearTimeout(warmTimer);
+    }
+    RXC.loadPreload();`;
+    code=code.replace(preloadAnchor,warm);
+    status.changes.push('bounded-core-graphics-warmup');
+  }
   // Opt-in only: shorter slices regressed CPU-throttled frame times in tests.
   // This is a maximum microtask execution slice at existing guest thread
   // switches, NOT a sleep or a frame interval. MessageChannel resumes immediately
@@ -925,7 +963,7 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
     return {browser:navigator.userAgent,resolution:res,lowEnd,
       elapsedMs:performance.now()-measurementStartedAt,
       runtimeRevision:M?.runtimeRevision??null, tuning:M?.runtimeTuning??null,
-      diagnostics:detailedDiagnostics, visibility:document.visibilityState,
+      diagnostics:detailedDiagnostics, visibility:document.visibilityState, assetWarmup:M?.assetWarmup??null,
       context: (() => { try { const gl = canvas.getContext('webgl2') || canvas.getContext('webgl'); return gl?.getContextAttributes() || null; } catch (_) { return null; } })(),
       inputDispatchMs:summarize(inputSamples.map(s=>s.delay)),
       mouseEdges:{...inputEdges,held:[...gameMouseButtons]},
@@ -1156,7 +1194,7 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
     if (e.pointerType === 'mouse') reconcileMouse(e);
   },{capture:true,passive:true});
   addEventListener('pointerup',e => {
-    if (e.pointerType === 'mouse') reconcileMouse(e);
+    if (e.pointerType === 'mouse') { releaseMouse(e.button,e); reconcileMouse(e); }
   },true);
   const releaseAllMouse = () => {
     for (const button of gameMouseButtons) releaseMouse(button,null,true);
@@ -1292,7 +1330,7 @@ const PORT_ENV = { GD_PORT_STEAM: 'offline', GD_PORT_APPID: '322170', GD_PORT_GU
       databaseName: 'gd_port_v6',
       canvas, arguments: [launchArgs()], // Pacing follows GD's own Vertical Sync setting (wglSwapIntervalEXT) unless low-end: see library.js
       yieldMode: lowEnd ? 'auto' : undefined, fpsCap: 0,
-      fileCacheMB: lowMemory ? 64 : 128,
+      fileCacheMB: lowMemory ? 64 : 256,
       pauseWorkPending: () => !!(M && M._rxc_gd_save_pending && M._rxc_gd_save_pending()),
       extraPersistentRoots: ['C:\\game\\geode'],
       onFileCommitted: committedFile,
