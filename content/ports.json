@@ -14,10 +14,10 @@
     "scramjet": true
   },
   {
-    "title": "geometry dash 2.2091 + geode",
+    "title": "geometry dash 2.2091 online + geode",
     "href": "/ports/geometry-dash/",
     "description": "browser port with geode 6 and a hosted online relay",
-    "status": "unstable",
+    "status": "operational",
     "scramjet": false
   },
 {
