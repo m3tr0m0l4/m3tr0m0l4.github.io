@@ -2,6 +2,7 @@
 'use strict';
 const P=window.MovieProviders, el=id=>document.getElementById(id);
 const form=el('movieForm'),type=el('movieType'),id=el('movieId'),season=el('movieSeason'),episode=el('movieEpisode'),source=el('movieSource');
+const animeIdType=el('movieAnimeIdType'), animeTrack=el('movieAnimeTrack');
 const stage=el('movieStage'),placeholder=el('moviePlaceholder'),status=el('movieStatus'),selectedText=el('movieSelected'),stop=el('movieStop'),next=el('movieNext');
 const query=el('movieQuery'),filter=el('movieFilter'),results=el('movieResults'),catalogStatus=el('movieCatalogStatus'),more=el('movieMore');
 let frame=null,active=null,selected=null,sequence=0,searchSequence=0,started=false,busy=false,pendingSearch=false;
@@ -10,6 +11,10 @@ try { localStorage.removeItem('movieTmdbToken'); } catch(e){}
 function cleanId(v){v=String(v||'').trim();return P.validId(v)?v:'';}
 function media(){
  const v=cleanId(id.value);if(!v)return null;
+ if(type.value==='anime'){
+  if(!/^[1-9][0-9]{0,9}$/.test(v))return null;
+  return {type:'anime',[animeIdType.value]:v,episode:episode.value,track:animeTrack.value};
+ }
  let m={type:type.value,tmdb:v.startsWith('tt')?'':v,imdb:v.startsWith('tt')?v:'',season:season.value,episode:episode.value};
  if(selected&&selected.type===m.type&&(selected.tmdb===v||selected.imdb===v)){m.tmdb=selected.tmdb;m.imdb=selected.imdb;m.title=selected.title;}
  return m;
@@ -17,13 +22,17 @@ function media(){
 function sources(){
  const m=media(),old=source.value;
  source.replaceChildren(new Option('automatic','auto'));
- P.all.forEach(p=>{if(!m||P.idFor(p,m))source.add(new Option(p.name,p.id));});
+ P.all.forEach(p=>{const blank={type:type.value,track:animeTrack.value};if(m?P.idFor(p,m):P.supports(p,blank)&&(type.value!=='anime'||p.anime.id===animeIdType.value))source.add(new Option(p.name,p.id));});
  if(Array.from(source.options).some(o=>o.value===old))source.value=old;
 }
 function fields(){
- const tv=type.value==='tv';
- el('movieSeasonField').hidden=el('movieEpisodeField').hidden=!tv;
- season.disabled=episode.disabled=!tv;sources();
+ const tv=type.value==='tv', anime=type.value==='anime';
+ el('movieSeasonField').hidden=!tv;el('movieEpisodeField').hidden=!(tv||anime);
+ el('movieAnimeIdField').hidden=el('movieAnimeTrackField').hidden=!anime;
+ animeIdType.disabled=animeTrack.disabled=!anime;
+ season.disabled=!tv;episode.disabled=!(tv||anime);
+ el('movieIdLabel').textContent=anime?'anime id':'TMDB or IMDb id';
+ id.pattern=anime?'[1-9][0-9]{0,9}':'([1-9][0-9]{0,9}|tt[0-9]{5,12})';sources();
 }
 function clear(){
  sequence++;
@@ -31,7 +40,9 @@ function clear(){
  active=null;placeholder.hidden=false;stop.disabled=next.disabled=true;status.textContent='';
 }
 function reset(){selected=null;selectedText.textContent='';clear();sources();}
-type.addEventListener('change',()=>{reset();fields();});
+type.addEventListener('change',()=>{id.value='';reset();fields();});
+animeIdType.addEventListener('change',()=>{id.value='';reset();});
+animeTrack.addEventListener('change',()=>{clear();sources();});
 id.addEventListener('input',reset);
 [season,episode].forEach(i=>i.addEventListener('change',clear));
 async function json(url,options={},timeout=8000){
@@ -66,10 +77,11 @@ function show(index){
  stop.disabled=false;next.disabled=index+1>=active.queue.length;
 }
 async function start(){
- const m=media();if(!m||!form.reportValidity()||(m.type==='tv'&&(!P.validEpisode(m.season)||!P.validEpisode(m.episode))))return;
+ if(!form.reportValidity())return;
+ const m=media();if(!m||((m.type==='tv'||m.type==='anime')&&!P.validEpisode(m.episode))||(m.type==='tv'&&!P.validEpisode(m.season)))return;
  clear();const generation=sequence,choice=source.value;stop.disabled=false;
  let av={};
- if(choice==='auto'){status.textContent='checking sources...';av=await availability(m,true);if(generation!==sequence)return;}
+ if(choice==='auto'&&m.type!=='anime'){status.textContent='checking sources...';av=await availability(m,true);if(generation!==sequence)return;}
  let queue=P.candidates(m,av);
  if(choice!=='auto'){const p=P.all.find(p=>p.id===choice);if(p&&P.idFor(p,m))queue=[p,...queue.filter(x=>x.id!==choice)];}
  if(!queue.length){status.textContent='no compatible source';stop.disabled=true;return;}
