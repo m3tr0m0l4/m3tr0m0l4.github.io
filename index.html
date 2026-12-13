@@ -177,6 +177,20 @@
     .chat-tab-buttons button {
       margin-right: 4px;
     }
+
+    #moviePrototype { margin-top: 12px; max-width: 960px; }
+    #moviePrototype .movie-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 6px; margin: 8px 0; }
+    #moviePrototype .movie-field { display: flex; flex-direction: column; gap: 2px; font-size: 13px; min-width: 0; }
+    #moviePrototype .movie-field[hidden] { display: none; }
+    #moviePrototype input, #moviePrototype select, #moviePrototype button { font: inherit; padding: 4px 6px; box-sizing: border-box; }
+    #moviePrototype select { color: inherit; background: #fff; border: 1px solid #c7d0dd; border-radius: 0; }
+    body.dark #moviePrototype select { background: #111823; border-color: #2a3441; }
+    #movieId { width: 145px; }
+    #movieSeason, #movieEpisode { width: 76px; }
+    #moviePrototype .movie-stage { position: relative; display: grid; place-items: center; aspect-ratio: 16 / 9; background: #090c10; border: 1px solid #2a3441; color: #c7d0dd; text-align: center; }
+    #moviePrototype .movie-stage iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+    #moviePrototype .movie-placeholder { padding: 16px; font-size: 14px; }
+    #moviePrototype .movie-note { font-size: 12px; opacity: 0.8; margin: 4px 0; }
   </style>
 </head>
 
@@ -302,7 +316,34 @@
   <h2>prototype</h2>
   <p class="tab-subheader">this page is for experimental stuff, unfinished ideas, and little test builds that are not part of the main site yet.</p>
   <div id="prototypeList">(loading)</div>
+  <section id="moviePrototype" aria-labelledby="movieHeading">
+    <h3 id="movieHeading">movie &amp; tv player <small style="font-size:12px;font-weight:normal;opacity:.7">(experimental)</small></h3>
+    <p class="tab-subheader">test an embedded player for authorized movies and tv shows using a TMDB id.</p>
+    <form id="movieForm" class="movie-controls">
+      <label class="movie-field">type
+        <select id="movieType"><option value="movie">movie</option><option value="tv">tv show</option></select>
+      </label>
+      <label class="movie-field">TMDB id
+        <input id="movieId" type="text" inputmode="numeric" pattern="[1-9][0-9]{0,9}" placeholder="numeric id" required>
+      </label>
+      <label id="movieSeasonField" class="movie-field" hidden>season
+        <input id="movieSeason" type="number" min="1" max="9999" step="1" value="1" disabled required>
+      </label>
+      <label id="movieEpisodeField" class="movie-field" hidden>episode
+        <input id="movieEpisode" type="number" min="1" max="9999" step="1" value="1" disabled required>
+      </label>
+      <button type="submit">load player</button>
+      <button type="button" id="movieStop" disabled>stop</button>
+    </form>
+    <p class="movie-note">Find a title's numeric id on <a href="https://www.themoviedb.org/" target="_blank" rel="noopener noreferrer">TMDB</a>. Only load content you have permission to watch.</p>
+    <div id="movieStage" class="movie-stage">
+      <div id="moviePlaceholder" class="movie-placeholder">select a title and load the player</div>
+    </div>
+    <p id="movieStatus" class="movie-note" role="status" aria-live="polite">idle</p>
+    <p class="movie-note">external player: Vidora. Availability and playback depend on the provider.</p>
+  </section>
 </div>
+<script src="/prototype/movie-player.js" defer></script>
 
 <script>
 (function () {
