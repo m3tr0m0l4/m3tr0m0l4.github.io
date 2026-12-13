@@ -336,15 +336,6 @@
     </form>
     <p id="movieCatalogStatus" class="movie-note" role="status" aria-live="polite"></p>
     <div id="movieResults" class="movie-results" aria-label="library results"></div>
-    <details class="movie-note">
-      <summary>search settings</summary>
-      <label>TMDB read access token (optional)
-        <input id="movieToken" type="password" autocomplete="off" placeholder="read access token">
-      </label>
-      <button type="button" id="movieSaveToken">save</button>
-      <button type="button" id="movieClearToken">clear</button>
-      <p>Enables wider title search, filtered by provider availability. Token stored in this browser only. Metadata from <a href="https://www.themoviedb.org/" target="_blank" rel="noopener noreferrer">TMDB</a>.</p>
-    </details>
     <form id="movieForm" class="movie-controls">
       <label class="movie-field">type
         <select id="movieType"><option value="movie">movie</option><option value="tv">tv show</option></select>
@@ -370,6 +361,7 @@
       <div id="moviePlaceholder" class="movie-placeholder">select a title and load the player</div>
     </div>
     <p id="movieStatus" class="movie-note" role="status" aria-live="polite"></p>
+    <p class="movie-note"><a href="https://www.themoviedb.org/" target="_blank" rel="noopener noreferrer"><img src="https://www.themoviedb.org/assets/2/v4/logos/v2/blue_square_2-d537fb228cf3ded904ef09b136fe3fec72548ebc1fea3fbbd1ad9e36364db38b.svg" alt="TMDB" width="46" style="vertical-align:middle"></a> This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
   </section>
 </div>
 <script src="/prototype/movie-providers.js" defer></script>

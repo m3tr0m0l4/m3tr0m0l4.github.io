@@ -1,0 +1,63 @@
+name: Update movie catalog
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'prototype/update-movie-catalog.cjs'
+      - '.github/workflows/movie-catalog.yml'
+permissions:
+  contents: write
+concurrency:
+  group: movie-catalog
+  cancel-in-progress: false
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            prototype/update-movie-catalog.cjs
+          sparse-checkout-cone-mode: false
+          fetch-depth: 1
+      - name: Retrieve previous catalog
+        shell: bash
+        run: |
+          set -euo pipefail
+          status=0
+          git ls-remote --exit-code --heads origin movie-catalog > "$RUNNER_TEMP/catalog-ref" || status=$?
+          if [ "$status" = 0 ]; then
+            git fetch --depth=1 origin refs/heads/movie-catalog
+            git rev-parse FETCH_HEAD > "$RUNNER_TEMP/catalog-parent"
+            git show FETCH_HEAD:catalog.json > "$RUNNER_TEMP/catalog-old.json"
+          elif [ "$status" = 2 ]; then
+            touch "$RUNNER_TEMP/catalog-old.json"
+          else
+            exit "$status"
+          fi
+      - name: Generate catalog
+        env:
+          TMDB_TOKEN: ${{ secrets.TMDB_TOKEN }}
+        run: node prototype/update-movie-catalog.cjs "$RUNNER_TEMP/catalog-old.json" "$RUNNER_TEMP/catalog-new.json"
+      - name: Publish catalog data branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          if cmp -s "$RUNNER_TEMP/catalog-old.json" "$RUNNER_TEMP/catalog-new.json"; then
+            echo "Catalog unchanged"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          blob=$(git hash-object -w "$RUNNER_TEMP/catalog-new.json")
+          tree=$(printf '100644 blob %s\tcatalog.json\n' "$blob" | git mktree)
+          if [ -f "$RUNNER_TEMP/catalog-parent" ]; then
+            commit=$(git commit-tree "$tree" -p "$(cat "$RUNNER_TEMP/catalog-parent")" -m "Update movie catalog")
+          else
+            commit=$(git commit-tree "$tree" -m "Initialize movie catalog")
+          fi
+          git push origin "$commit:refs/heads/movie-catalog"
