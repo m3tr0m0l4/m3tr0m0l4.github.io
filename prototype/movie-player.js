@@ -26,7 +26,7 @@
     }
     placeholder.hidden = false;
     stop.disabled = true;
-    status.textContent = 'idle';
+    status.textContent = '';
   }
 
   function validEpisode(value) {
@@ -59,7 +59,7 @@
     placeholder.hidden = true;
     stage.appendChild(frame);
     stop.disabled = false;
-    status.textContent = 'player opened; use its controls to start playback.';
+    status.textContent = '';
   });
 
   type.addEventListener('change', function () {
