@@ -191,6 +191,12 @@
     #moviePrototype .movie-stage iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
     #moviePrototype .movie-placeholder { padding: 16px; font-size: 14px; }
     #moviePrototype .movie-note { font-size: 12px; opacity: 0.8; margin: 4px 0; }
+    #movieQuery { width: min(280px, 75vw); }
+    #moviePrototype .movie-results { max-height: 220px; overflow-y: auto; }
+    #moviePrototype .movie-result { display: block; width: 100%; text-align: left; margin: 2px 0; }
+    #moviePrototype .movie-result small { opacity: .8; }
+    #moviePrototype details { margin: 6px 0; }
+    #moviePrototype details input { max-width: 100%; }
   </style>
 </head>
 
@@ -318,12 +324,33 @@
   <div id="prototypeList">(loading)</div>
   <section id="moviePrototype" aria-labelledby="movieHeading">
     <h3 id="movieHeading">movie &amp; tv player</h3>
+    <form id="movieSearchForm" class="movie-controls">
+      <label class="movie-field">search library
+        <input id="movieQuery" type="search" placeholder="title or year" maxlength="120">
+      </label>
+      <label class="movie-field">type
+        <select id="movieFilter"><option value="all">all</option><option value="movie">movies</option><option value="tv">tv shows</option></select>
+      </label>
+      <button type="submit">search</button>
+      <button type="button" id="movieMore">load more</button>
+    </form>
+    <p id="movieCatalogStatus" class="movie-note" role="status" aria-live="polite"></p>
+    <div id="movieResults" class="movie-results" aria-label="library results"></div>
+    <details class="movie-note">
+      <summary>search settings</summary>
+      <label>TMDB read access token (optional)
+        <input id="movieToken" type="password" autocomplete="off" placeholder="read access token">
+      </label>
+      <button type="button" id="movieSaveToken">save</button>
+      <button type="button" id="movieClearToken">clear</button>
+      <p>Enables wider title search, filtered by provider availability. Token stored in this browser only. Metadata from <a href="https://www.themoviedb.org/" target="_blank" rel="noopener noreferrer">TMDB</a>.</p>
+    </details>
     <form id="movieForm" class="movie-controls">
       <label class="movie-field">type
         <select id="movieType"><option value="movie">movie</option><option value="tv">tv show</option></select>
       </label>
-      <label class="movie-field">TMDB id
-        <input id="movieId" type="text" inputmode="numeric" pattern="[1-9][0-9]{0,9}" placeholder="numeric id" required>
+      <label class="movie-field">TMDB or IMDb id
+        <input id="movieId" type="text" pattern="([1-9][0-9]{0,9}|tt[0-9]{5,12})" placeholder="id" required>
       </label>
       <label id="movieSeasonField" class="movie-field" hidden>season
         <input id="movieSeason" type="number" min="1" max="9999" step="1" value="1" disabled required>
@@ -331,16 +358,21 @@
       <label id="movieEpisodeField" class="movie-field" hidden>episode
         <input id="movieEpisode" type="number" min="1" max="9999" step="1" value="1" disabled required>
       </label>
+      <label class="movie-field">source
+        <select id="movieSource"><option value="auto">automatic</option></select>
+      </label>
       <button type="submit">load player</button>
+      <button type="button" id="movieNext" disabled>next source</button>
       <button type="button" id="movieStop" disabled>stop</button>
     </form>
-    <p class="movie-note">find a title on <a href="https://www.themoviedb.org/" target="_blank" rel="noopener noreferrer">TMDB</a> to get its id.</p>
+    <p id="movieSelected" class="movie-note"></p>
     <div id="movieStage" class="movie-stage">
       <div id="moviePlaceholder" class="movie-placeholder">select a title and load the player</div>
     </div>
     <p id="movieStatus" class="movie-note" role="status" aria-live="polite"></p>
   </section>
 </div>
+<script src="/prototype/movie-providers.js" defer></script>
 <script src="/prototype/movie-player.js" defer></script>
 
 <script>
