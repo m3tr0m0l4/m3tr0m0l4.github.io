@@ -331,7 +331,7 @@
         <input id="movieQuery" type="search" placeholder="title or year" maxlength="120">
       </label>
       <label class="movie-field">type
-        <select id="movieFilter"><option value="all">all</option><option value="movie">movies</option><option value="tv">tv shows</option></select>
+        <select id="movieFilter"><option value="all">movies &amp; tv</option><option value="movie">movies</option><option value="tv">tv shows</option><option value="anime">anime</option></select>
       </label>
       <button type="submit">search</button>
       <button type="button" id="movieMore">load more</button>
@@ -365,6 +365,7 @@
       <button type="button" id="movieStop" disabled>stop</button>
     </form>
     <p id="movieSelected" class="movie-note"></p>
+    <div id="movieOfficialLinks" class="movie-note"></div>
     <div id="movieStage" class="movie-stage">
       <div id="moviePlaceholder" class="movie-placeholder">select a title and load the player</div>
     </div>
@@ -372,6 +373,7 @@
   </section>
 </div>
 <script src="/prototype/movie-providers.js" defer></script>
+<script src="/prototype/anime-search.js" defer></script>
 <script src="/prototype/movie-player.js" defer></script>
 
 <script>

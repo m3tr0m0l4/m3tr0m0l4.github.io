@@ -1,19 +1,22 @@
 (function(){
 'use strict';
-const P=window.MovieProviders, el=id=>document.getElementById(id);
+const P=window.MovieProviders, A=window.AnimeSearch, el=id=>document.getElementById(id);
 const form=el('movieForm'),type=el('movieType'),id=el('movieId'),season=el('movieSeason'),episode=el('movieEpisode'),source=el('movieSource');
 const animeIdType=el('movieAnimeIdType'), animeTrack=el('movieAnimeTrack');
 const stage=el('movieStage'),placeholder=el('moviePlaceholder'),status=el('movieStatus'),selectedText=el('movieSelected'),stop=el('movieStop'),next=el('movieNext');
 const query=el('movieQuery'),filter=el('movieFilter'),results=el('movieResults'),catalogStatus=el('movieCatalogStatus'),more=el('movieMore');
 let frame=null,active=null,selected=null,sequence=0,searchSequence=0,started=false,busy=false,pendingSearch=false;
 let catalog=[], cache=new Map(), displayed=[], shown=100, lastQuery='', loadedAt=0, fallback=false;
+let animePage=0,animeProvider='',animeHasNext=false;
 try { localStorage.removeItem('movieTmdbToken'); } catch(e){}
 function cleanId(v){v=String(v||'').trim();return P.validId(v)?v:'';}
 function media(){
  const v=cleanId(id.value);if(!v)return null;
  if(type.value==='anime'){
   if(!/^[1-9][0-9]{0,9}$/.test(v))return null;
-  return {type:'anime',[animeIdType.value]:v,episode:episode.value,track:animeTrack.value};
+  const m={type:'anime',[animeIdType.value]:v,episode:episode.value,track:animeTrack.value};
+  if(selected?.type==='anime'&&selected[animeIdType.value]===v){m.mal=selected.mal;m.anilist=selected.anilist;m.title=selected.title;}
+  return m;
  }
  let m={type:type.value,tmdb:v.startsWith('tt')?'':v,imdb:v.startsWith('tt')?v:'',season:season.value,episode:episode.value};
  if(selected&&selected.type===m.type&&(selected.tmdb===v||selected.imdb===v)){m.tmdb=selected.tmdb;m.imdb=selected.imdb;m.title=selected.title;}
@@ -39,9 +42,9 @@ function clear(){
  if(frame){frame.remove();frame=null;}
  active=null;placeholder.hidden=false;stop.disabled=next.disabled=true;status.textContent='';
 }
-function reset(){selected=null;selectedText.textContent='';clear();sources();}
+function reset(){selected=null;selectedText.textContent='';el('movieOfficialLinks').replaceChildren();episode.max='9999';clear();sources();}
 type.addEventListener('change',()=>{id.value='';reset();fields();});
-animeIdType.addEventListener('change',()=>{id.value='';reset();});
+animeIdType.addEventListener('change',()=>{if(selected?.type==='anime'&&selected[animeIdType.value]){id.value=selected[animeIdType.value];clear();sources();}else{id.value='';reset();}});
 animeTrack.addEventListener('change',()=>{clear();sources();});
 id.addEventListener('input',reset);
 [season,episode].forEach(i=>i.addEventListener('change',clear));
@@ -98,14 +101,41 @@ function fromCatalog(item,t){
  if((!tmdb&&!imdb)||!item.title)return null;
  return {type:t,tmdb,imdb,title:String(item.title).slice(0,220),year:'',quality:String(item.quality||'').slice(0,16),available:['VidSrc'],popularity:0};
 }
-function pick(m){selected=m;type.value=m.type;id.value=m.tmdb||m.imdb;season.value=episode.value='1';clear();fields();source.value='auto';selectedText.textContent=m.title+(m.year?' ('+m.year+')':'');}
+function showOfficial(m,links){
+ if(selected!==m)return;
+ const box=el('movieOfficialLinks');box.replaceChildren();
+ if(!links?.length)return;
+ box.append(document.createTextNode('official streaming: '));
+ links.forEach((link,i)=>{
+ if(i)box.append(document.createTextNode(' · '));
+ const a=document.createElement('a');a.href=link.url;a.textContent=link.site;a.target='_blank';a.rel='noopener noreferrer';box.append(a);
+ });
+}
+function pick(m){
+ selected=m;type.value=m.type;season.value=episode.value='1';episode.max='9999';
+ el('movieOfficialLinks').replaceChildren();
+ if(m.type==='anime'){
+  animeIdType.value=m.anilist?'anilist':'mal';id.value=m.anilist||m.mal;
+  if(m.episodes)episode.max=String(m.episodes);
+ }else{id.value=m.tmdb||m.imdb;}
+ clear();fields();source.value='auto';selectedText.textContent=m.title+(m.year?' ('+m.year+')':'');
+ if(m.type==='anime'){
+  showOfficial(m,m.official);
+  if(!m.official?.length&&m.mal)A.officialForMal(json,m.mal).then(links=>showOfficial(m,links)).catch(()=>{});
+ }
+}
 function render(items){
  results.replaceChildren();
  const fragment=document.createDocumentFragment();
  items.slice(0,shown).forEach(m=>{
  const b=document.createElement('button');b.type='button';b.className='movie-result';
  b.append(document.createTextNode(m.title+(m.year?' ('+m.year+')':'')+' '));
- const small=document.createElement('small');small.textContent=(m.type==='tv'?'tv show':'movie')+(m.quality?' · '+m.quality:'')+' · '+m.available.join(', ');b.append(small);b.onclick=()=>pick(m);fragment.append(b);
+ const small=document.createElement('small');
+ if(m.type==='anime'){
+  const detail=[m.romaji&&m.romaji!==m.title?m.romaji:'',m.format,m.episodes?m.episodes+' episodes':'',m.metadata].filter(Boolean);
+  small.textContent=' · '+detail.join(' · ');
+ }else{small.textContent=(m.type==='tv'?'tv show':'movie')+(m.quality?' · '+m.quality:'')+' · '+m.available.join(', ');}
+ b.append(small);b.onclick=()=>pick(m);fragment.append(b);
  });
  results.append(fragment);
 }
@@ -145,11 +175,22 @@ function searchRank(m,q){
 }
 async function search(add){
  if(busy){if(!add){pendingSearch=true;searchSequence++;}return;}
- const q=normalize(query.value),t=filter.value,queryKey=q+'|'+t;
- if(add&&lastQuery===queryKey){shown+=100;render(displayed);more.disabled=shown>=displayed.length;return;}
+ const t=filter.value,raw=query.value.trim(),q=t==='anime'?raw:normalize(raw),queryKey=q+'|'+t;
+ if(t!=='anime'&&add&&lastQuery===queryKey){shown+=100;render(displayed);more.disabled=shown>=displayed.length;return;}
  busy=true;const gen=++searchSequence;
  more.disabled=true;catalogStatus.textContent='loading library...';
  try{
+ if(t==='anime'){
+  const append=add&&lastQuery===queryKey&&animeHasNext;
+  const page=append?animePage+1:1;
+  const data=await A.search(json,q,page,append?animeProvider:'');
+  if(gen!==searchSequence)return;
+  const rows=append&&!data.restart?displayed.concat(data.rows):data.rows;
+  displayed=Array.from(new Map(rows.map(m=>[(m.mal?'mal:'+m.mal:'anilist:'+m.anilist),m])).values());
+  animePage=data.restart?1:page;animeProvider=data.provider;animeHasNext=data.next;
+  shown=displayed.length;lastQuery=queryKey;render(displayed);
+  catalogStatus.textContent=displayed.length+' results · '+animeProvider+' metadata';more.disabled=!animeHasNext;return;
+ }
  await loadCatalog();
  if(gen!==searchSequence)return;
  const words=q?q.split(' '):[];
@@ -162,7 +203,7 @@ async function search(add){
  finally{busy=false;if(pendingSearch){pendingSearch=false;search(false);}}
 }
 el('movieSearchForm').addEventListener('submit',e=>{e.preventDefault();search(false);});
-more.onclick=()=>search(true);filter.addEventListener('change',()=>search(false));
+more.onclick=()=>search(true);filter.addEventListener('change',()=>{query.placeholder=filter.value==='anime'?'anime title':'title or year';results.replaceChildren();lastQuery='';search(false);});
 document.querySelectorAll('.tabs button').forEach(b=>b.addEventListener('click',()=>{
  if(b.dataset.tab!=='prototype'){if(active||frame||!stop.disabled)clear();}
  else if(!started){started=true;search(false);}
